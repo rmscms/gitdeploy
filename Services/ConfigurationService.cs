@@ -253,11 +253,20 @@ namespace GitDeployPro.Services
             /// <summary>Seconds between health checks.</summary>
             public int VpnHealthIntervalSeconds { get; set; } = 30;
 
-            /// <summary>0 = unlimited reconnect attempts (with backoff).</summary>
+            /// <summary>
+            /// Burst size before a cool-down pause. 0 = default soft burst (8).
+            /// Never permanently stops — after cool-down it keeps trying (48h+ VPN outages OK).
+            /// </summary>
             public int VpnMaxReconnectAttempts { get; set; }
 
             /// <summary>Optional host/IP to ping as VPN health probe.</summary>
             public string VpnHealthProbeHost { get; set; } = "";
+
+            /// <summary>When true, auto-reconnect waits until WAN/internet probes succeed.</summary>
+            public bool VpnRequireWanForReconnect { get; set; } = true;
+
+            /// <summary>Comma-separated hosts for underlay probes (domestic first recommended).</summary>
+            public string VpnWanProbeHosts { get; set; } = "178.22.122.100,185.51.200.2,1.1.1.1,8.8.8.8";
 
             /// <summary>When true, the SIM modem data-usage monitor polls the modem and raises alerts.</summary>
             public bool ModemEnabled { get; set; }
@@ -312,6 +321,21 @@ namespace GitDeployPro.Services
 
             /// <summary>Package activations already added to the plan (date|GB|days) so each counts once.</summary>
             public List<string> ModemAppliedPackages { get; set; } = new();
+
+            /// <summary>When true, reboot the HiLink modem if LAN works but WAN stays down.</summary>
+            public bool ModemAutoRebootEnabled { get; set; }
+
+            /// <summary>Consecutive WAN-fail polls (while modem LAN is reachable) before reboot.</summary>
+            public int ModemWanFailBeforeReboot { get; set; } = 5;
+
+            /// <summary>Hard cap: modem reboots per rolling hour.</summary>
+            public int ModemAutoRebootMaxPerHour { get; set; } = 1;
+
+            /// <summary>Hard cap: modem reboots per rolling day.</summary>
+            public int ModemAutoRebootMaxPerDay { get; set; } = 3;
+
+            /// <summary>ISO-8601 UTC timestamps of recent auto-reboots (semicolon-separated).</summary>
+            public string ModemRebootHistoryUtc { get; set; } = "";
         }
 
         public class RecentProjectEntry

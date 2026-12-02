@@ -160,6 +160,89 @@ namespace GitDeployPro.Services.Modem
             }, cancellationToken);
         }
 
+        /// <summary>HiLink reboot: POST /api/device/control with Control=1 (needs admin password).</summary>
+        public Task RebootAsync(ModemConnection connection, CancellationToken cancellationToken)
+        {
+            return WithSessionAsync(connection, async s =>
+            {
+                const string body =
+                    "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><Control>1</Control></request>";
+                await s.PostAsync("/api/device/control", body, cancellationToken).ConfigureAwait(false);
+                return true;
+            }, cancellationToken);
+        }
+
+        /// <summary>
+        /// Reads /api/monitoring/status — ConnectionStatus 901 (and some firmwares 2) = connected.
+        /// No login required on most HiLink units.
+        /// </summary>
+        public async Task<ModemLinkStatus> GetLinkStatusAsync(ModemConnection connection, CancellationToken cancellationToken)
+        {
+            var baseUrl = (connection.BaseUrl ?? "").Trim().TrimEnd('/');
+            if (baseUrl.Length == 0)
+            {
+                return ModemLinkStatus.Failed("Modem URL is empty.");
+            }
+
+            try
+            {
+                var root = await GetXmlAsync(baseUrl + "/api/monitoring/status", cancellationToken).ConfigureAwait(false);
+                var raw = Text(root, "ConnectionStatus");
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    raw = Text(root, "connectstatus");
+                }
+
+                var connected = IsHuaweiConnectedStatus(raw);
+                var network = Text(root, "CurrentNetworkTypeREx");
+                if (string.IsNullOrWhiteSpace(network))
+                {
+                    network = Text(root, "CurrentNetworkType");
+                }
+
+                return new ModemLinkStatus
+                {
+                    Success = true,
+                    IsConnected = connected,
+                    RawStatus = raw,
+                    Summary = connected
+                        ? $"Cellular connected (status {raw}" + (string.IsNullOrWhiteSpace(network) ? ")" : $", net {network})")
+                        : $"Cellular down (status {raw})"
+                };
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                return ModemLinkStatus.Failed(ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// HiLink common: 901 connected; some older builds use 2.
+        /// Connecting/disconnecting/failed codes must NOT count as up.
+        /// </summary>
+        internal static bool IsHuaweiConnectedStatus(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return false;
+            }
+
+            var s = raw.Trim();
+            if (string.Equals(s, "901", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(s, "2", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(s, "connected", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out var code)
+                   && code is 901 or 2;
+        }
+
         // ---- session cache ------------------------------------------------------------------
 
         private async Task<T> WithSessionAsync<T>(ModemConnection c, Func<Session, Task<T>> action, CancellationToken ct)

@@ -1179,11 +1179,33 @@ namespace GitDeployPro
                 };
 
                 _trayIcon.DoubleClick += (_, _) => Dispatcher.Invoke(RestoreFromTray);
+                NotificationService.TrayBalloonHook = (title, text, icon) =>
+                {
+                    try
+                    {
+                        if (_trayIcon == null)
+                        {
+                            return;
+                        }
+
+                        // Ensure icon is visible so Windows shows the balloon.
+                        _trayIcon.Visible = true;
+                        _trayIcon.BalloonTipTitle = string.IsNullOrWhiteSpace(title) ? "GitDeploy Pro" : title;
+                        _trayIcon.BalloonTipText = string.IsNullOrWhiteSpace(text) ? " " : text;
+                        _trayIcon.BalloonTipIcon = icon;
+                        _trayIcon.ShowBalloonTip(8000);
+                    }
+                    catch
+                    {
+                        // Ignore balloon failures.
+                    }
+                };
                 UpdateTrayIconVisibility();
             }
             catch
             {
                 _trayIcon = null;
+                NotificationService.TrayBalloonHook = null;
             }
         }
 
@@ -1349,6 +1371,7 @@ namespace GitDeployPro
                 _nextRunTimer?.Stop();
                 if (_trayIcon != null)
                 {
+                    NotificationService.TrayBalloonHook = null;
                     _trayIcon.Visible = false;
                     _trayIcon.Dispose();
                     _trayIcon = null;

@@ -2,22 +2,33 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using GitDeployPro.Services;
+using GitDeployPro.Services.Network;
 
 namespace GitDeployPro.Services.Vpn
 {
     /// <summary>
     /// Keeps the configured VPN profile connected while GitDeployPro is running.
+    /// Distinguishes WAN/internet outages from VPN-server outages so reconnects stay gentle for 48h+.
     /// </summary>
     public sealed class VpnKeepAliveService : IDisposable
     {
         public static VpnKeepAliveService Instance { get; } = new();
+
+        private const int DefaultBurstAttempts = 8;
+        private const int MinBackoffSeconds = 30;
+        private const int MaxBackoffSeconds = 1800; // 30 min — long enough for overnight / multi-hour VPN outages
+        private const int BaseCoolDownSeconds = 900; // 15 min
+        private const int MaxCoolDownSeconds = 3600; // 1 hour — still many retries across 48h
 
         private readonly ConfigurationService _config = new();
         private readonly object _gate = new();
         private CancellationTokenSource? _cts;
         private Task? _loop;
         private int _reconnectAttempts;
+        private int _coolDownCycles;
         private DateTime _nextReconnectUtc = DateTime.MinValue;
+        private DateTime _coolDownUntilUtc = DateTime.MinValue;
+        private bool _wanWasDown;
         private VpnConnectionState _state = VpnConnectionState.Disabled;
         private string _statusMessage = "";
         private bool _disposed;
@@ -61,6 +72,11 @@ namespace GitDeployPro.Services.Vpn
                 return;
             }
 
+            _reconnectAttempts = 0;
+            _coolDownCycles = 0;
+            _nextReconnectUtc = DateTime.MinValue;
+            _coolDownUntilUtc = DateTime.MinValue;
+            _wanWasDown = false;
             _cts = new CancellationTokenSource();
             _loop = Task.Run(() => RunAsync(cfg, _cts.Token));
         }
@@ -73,7 +89,7 @@ namespace GitDeployPro.Services.Vpn
         public async Task ConnectNowAsync(CancellationToken cancellationToken = default)
         {
             var cfg = _config.LoadGlobalConfig();
-            await ConnectInternalAsync(cfg, cancellationToken).ConfigureAwait(false);
+            await ConnectInternalAsync(cfg, cancellationToken, forceEvenIfWanDown: true).ConfigureAwait(false);
             if (cfg.VpnEnabled && (_cts == null || _cts.IsCancellationRequested))
             {
                 StartFromConfig();
@@ -111,6 +127,11 @@ namespace GitDeployPro.Services.Vpn
             var ok = await provider
                 .IsLikelyConnectedAsync(cfg.VpnProfileName, cfg.VpnHealthProbeHost, cancellationToken)
                 .ConfigureAwait(false);
+            if (ok)
+            {
+                ResetReconnectState();
+            }
+
             SetStatus(
                 ok ? VpnConnectionState.Connected : VpnConnectionState.Down,
                 ok ? "Connected." : "Still down after reconnect.");
@@ -155,8 +176,6 @@ namespace GitDeployPro.Services.Vpn
             try
             {
                 var provider = VpnProviderFactory.Create(startupCfg.VpnProvider);
-                // Always probe first: VPN may already be up (manual connect / previous session).
-                // OpenVPN Connect's Connect kills running processes — never reconnect blindly.
                 var alreadyUp = await provider
                     .IsLikelyConnectedAsync(startupCfg.VpnProfileName, startupCfg.VpnHealthProbeHost, cancellationToken)
                     .ConfigureAwait(false);
@@ -166,7 +185,16 @@ namespace GitDeployPro.Services.Vpn
                 }
                 else if (startupCfg.VpnConnectOnStartup)
                 {
-                    await ConnectInternalAsync(startupCfg, cancellationToken).ConfigureAwait(false);
+                    var wanUp = await IsWanUpAsync(startupCfg, cancellationToken).ConfigureAwait(false);
+                    if (!wanUp)
+                    {
+                        _wanWasDown = true;
+                        SetStatus(VpnConnectionState.Down, "Internet/WAN down — waiting before VPN connect.");
+                    }
+                    else
+                    {
+                        await ConnectInternalAsync(startupCfg, cancellationToken).ConfigureAwait(false);
+                    }
                 }
                 else
                 {
@@ -182,8 +210,10 @@ namespace GitDeployPro.Services.Vpn
                         break;
                     }
 
-                    provider = VpnProviderFactory.Create(cfg.VpnProvider);
-                    var interval = Math.Clamp(cfg.VpnHealthIntervalSeconds <= 0 ? 30 : cfg.VpnHealthIntervalSeconds, 10, 600);
+                    var interval = Math.Clamp(
+                        cfg.VpnHealthIntervalSeconds <= 0 ? 30 : cfg.VpnHealthIntervalSeconds,
+                        10,
+                        600);
                     try
                     {
                         await Task.Delay(TimeSpan.FromSeconds(interval), cancellationToken).ConfigureAwait(false);
@@ -205,35 +235,88 @@ namespace GitDeployPro.Services.Vpn
                         .ConfigureAwait(false);
                     if (connected)
                     {
-                        _reconnectAttempts = 0;
-                        _nextReconnectUtc = DateTime.MinValue;
+                        ResetReconnectState();
+                        _wanWasDown = false;
                         SetStatus(VpnConnectionState.Connected, "Connected.");
                         continue;
                     }
 
-                    SetStatus(VpnConnectionState.Down, "VPN appears down.");
-                    if (!cfg.VpnAutoReconnect)
+                    var wanUpNow = await IsWanUpAsync(cfg, cancellationToken).ConfigureAwait(false);
+                    if (!wanUpNow)
                     {
+                        _wanWasDown = true;
+                        SetStatus(
+                            VpnConnectionState.Down,
+                            "Internet/WAN down — VPN reconnect paused (no OpenVPN launch).");
                         continue;
                     }
 
-                    if (cfg.VpnMaxReconnectAttempts > 0 && _reconnectAttempts >= cfg.VpnMaxReconnectAttempts)
+                    // WAN restored after outage → exactly one connect, not a storm.
+                    if (_wanWasDown)
                     {
-                        SetStatus(VpnConnectionState.Error, "Reconnect attempts exhausted.");
+                        _wanWasDown = false;
+                        ResetReconnectState();
+                        SetStatus(VpnConnectionState.Connecting, "Internet restored — connecting VPN once…");
+                        try
+                        {
+                            await ConnectInternalAsync(cfg, cancellationToken).ConfigureAwait(false);
+                        }
+                        catch (Exception ex)
+                        {
+                            SetStatus(VpnConnectionState.Error, ex.Message);
+                        }
+
+                        continue;
+                    }
+
+                    if (!cfg.VpnAutoReconnect)
+                    {
+                        SetStatus(VpnConnectionState.Down, "VPN appears down (auto-reconnect off).");
+                        continue;
+                    }
+
+                    if (DateTime.UtcNow < _coolDownUntilUtc)
+                    {
+                        var remainMin = Math.Max(1, (int)Math.Ceiling((_coolDownUntilUtc - DateTime.UtcNow).TotalMinutes));
+                        SetStatus(
+                            VpnConnectionState.Down,
+                            $"VPN server likely offline — cool-down {remainMin}m then retry (keeps trying for days).");
                         continue;
                     }
 
                     if (DateTime.UtcNow < _nextReconnectUtc)
                     {
+                        SetStatus(VpnConnectionState.Down, "VPN appears down — waiting backoff before next try.");
+                        continue;
+                    }
+
+                    var burstLimit = cfg.VpnMaxReconnectAttempts > 0
+                        ? cfg.VpnMaxReconnectAttempts
+                        : DefaultBurstAttempts;
+
+                    // Soft circuit: after a burst, cool down then RESET and keep trying forever.
+                    // Never permanently abandon — VPN outages of many hours/days must recover.
+                    if (_reconnectAttempts >= burstLimit)
+                    {
+                        var coolSec = Math.Min(
+                            MaxCoolDownSeconds,
+                            BaseCoolDownSeconds * (1 << Math.Min(_coolDownCycles, 2)));
+                        _coolDownCycles++;
+                        _reconnectAttempts = 0;
+                        _coolDownUntilUtc = DateTime.UtcNow.AddSeconds(coolSec);
+                        _nextReconnectUtc = _coolDownUntilUtc;
+                        SetStatus(
+                            VpnConnectionState.Down,
+                            $"VPN still down after {burstLimit} tries — cooling {coolSec / 60}m then retry.");
                         continue;
                     }
 
                     _reconnectAttempts++;
-                    var delaySec = Math.Min(120, 15 * (1 << Math.Min(_reconnectAttempts - 1, 3)));
+                    var delaySec = ComputeBackoffSeconds(_reconnectAttempts);
                     _nextReconnectUtc = DateTime.UtcNow.AddSeconds(delaySec);
                     SetStatus(
                         VpnConnectionState.Reconnecting,
-                        $"Reconnecting (attempt {_reconnectAttempts})…");
+                        $"Reconnecting (burst {_reconnectAttempts}/{burstLimit}, next gap {FormatGap(delaySec)})…");
                     try
                     {
                         await ReconnectNowAsync(cancellationToken).ConfigureAwait(false);
@@ -255,7 +338,8 @@ namespace GitDeployPro.Services.Vpn
 
         private async Task ConnectInternalAsync(
             ConfigurationService.GlobalConfig cfg,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool forceEvenIfWanDown = false)
         {
             if (string.IsNullOrWhiteSpace(cfg.VpnProfileName))
             {
@@ -271,21 +355,31 @@ namespace GitDeployPro.Services.Vpn
                 return;
             }
 
-            // Do not kill/restart an already-working tunnel (esp. OpenVPN Connect).
             var alreadyUp = await provider
                 .IsLikelyConnectedAsync(cfg.VpnProfileName, cfg.VpnHealthProbeHost, cancellationToken)
                 .ConfigureAwait(false);
             if (alreadyUp)
             {
+                ResetReconnectState();
                 SetStatus(VpnConnectionState.Connected, "Already connected.");
                 return;
+            }
+
+            if (!forceEvenIfWanDown)
+            {
+                var wanUp = await IsWanUpAsync(cfg, cancellationToken).ConfigureAwait(false);
+                if (!wanUp)
+                {
+                    _wanWasDown = true;
+                    SetStatus(VpnConnectionState.Down, "Internet/WAN down — skipped VPN connect.");
+                    return;
+                }
             }
 
             SetStatus(VpnConnectionState.Connecting, $"Connecting {cfg.VpnProfileName}…");
             try
             {
                 await provider.ConnectAsync(exe, cfg.VpnProfileName, cancellationToken).ConfigureAwait(false);
-                // Connect GUI needs a few seconds to bring the tunnel up.
                 var waitMs = VpnProviderFactory.NormalizeProviderId(cfg.VpnProvider) == VpnProviderFactory.OpenVpnConnect
                     ? 6000
                     : 3000;
@@ -293,6 +387,11 @@ namespace GitDeployPro.Services.Vpn
                 var ok = await provider
                     .IsLikelyConnectedAsync(cfg.VpnProfileName, cfg.VpnHealthProbeHost, cancellationToken)
                     .ConfigureAwait(false);
+                if (ok)
+                {
+                    ResetReconnectState();
+                }
+
                 SetStatus(
                     ok ? VpnConnectionState.Connected : VpnConnectionState.Connecting,
                     ok ? "Connected." : "Connect command sent — waiting for tunnel…");
@@ -301,6 +400,49 @@ namespace GitDeployPro.Services.Vpn
             {
                 SetStatus(VpnConnectionState.Error, ex.Message);
             }
+        }
+
+        private static async Task<bool> IsWanUpAsync(
+            ConfigurationService.GlobalConfig cfg,
+            CancellationToken cancellationToken)
+        {
+            if (!cfg.VpnRequireWanForReconnect)
+            {
+                return true;
+            }
+
+            var hosts = InternetReachability.ParseHosts(cfg.VpnWanProbeHosts, InternetReachability.DefaultWanHosts);
+            return await InternetReachability
+                .IsWanReachableAsync(hosts, timeoutMs: 2000, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        private static int ComputeBackoffSeconds(int attempt)
+        {
+            // 30, 60, 120, 240, 480, 960, 1800, 1800…
+            var exp = Math.Min(attempt - 1, 6);
+            var sec = MinBackoffSeconds * (1 << exp);
+            return Math.Min(MaxBackoffSeconds, sec);
+        }
+
+        private static string FormatGap(int seconds)
+        {
+            if (seconds < 60)
+            {
+                return $"{seconds}s";
+            }
+
+            var min = seconds / 60;
+            var rem = seconds % 60;
+            return rem == 0 ? $"{min}m" : $"{min}m{rem}s";
+        }
+
+        private void ResetReconnectState()
+        {
+            _reconnectAttempts = 0;
+            _coolDownCycles = 0;
+            _nextReconnectUtc = DateTime.MinValue;
+            _coolDownUntilUtc = DateTime.MinValue;
         }
 
         private void SetStatus(VpnConnectionState state, string message)

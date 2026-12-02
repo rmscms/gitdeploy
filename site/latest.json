@@ -1,16 +1,15 @@
 {
-  "version": "2.8.0",
-  "fileName": "GitDeployPro-2.8.0.exe",
-  "downloadUrl": "versions/GitDeployPro-2.8.0.exe",
-  "sha256": "C2572D8976A14ED06FB0B32712FD1DAF07FAC1DA52730FB1D36CAD6A9C794462",
-  "releaseNotes": "Feature: Agent API — a local, key-protected API (127.0.0.1) so an AI agent can use GitDeploy like the Telegram bot: list projects, see changes, deploy, upload files and run SSH commands\nFeature: Agent API security — per-key scopes and project allow-list, human approval popup for deploy/upload/terminal, audit log, MCP endpoint for Claude Code, OpenAPI spec and docs\nFeature: Settings → Agent API tab with key creation/revoke and a one-click 'Copy agent prompt' that includes the current port\nFeature: Temporary mapping can hold several named targets (site1, site2 …); at upload time you tick one, several or all, and the same files go to each in turn\nFeature: Deploy with a multi-target temporary mapping asks which single target to use",
+  "version": "2.8.40",
+  "fileName": "GitDeployPro-2.8.40.exe",
+  "downloadUrl": "versions/GitDeployPro-2.8.40.exe",
+  "sha256": "AB61C218055C52325A17A32736B1AB6B2AA45BE0CB8C6F08E14922CDD50708D2",
+  "releaseNotes": "Feature: VPN keep-alive soft circuit — WAN gate, long backoff, cool-down retries for multi-hour/48h+ VPN outages without storming OpenVPN\nFeature: OpenVPN launch debounce (~90s) so Windows is not flooded with kill/relaunch during outages\nFeature: Modem auto-reboot from cellular link status (not 8.8.8.8), with Windows toast+tray warning and rate caps\nFeature: After package/top-up SMS — one modem reboot then one VPN connect; no-credit captive (my.mci.ir only) no longer triggers reboot storms; domestic-first underlay probes",
   "changelog": [
-    "Feature: Agent API — a local, key-protected API (127.0.0.1) so an AI agent can use GitDeploy like the Telegram bot: list projects, see changes, deploy, upload files and run SSH commands",
-    "Feature: Agent API security — per-key scopes and project allow-list, human approval popup for deploy/upload/terminal, audit log, MCP endpoint for Claude Code, OpenAPI spec and docs",
-    "Feature: Settings → Agent API tab with key creation/revoke and a one-click 'Copy agent prompt' that includes the current port",
-    "Feature: Temporary mapping can hold several named targets (site1, site2 …); at upload time you tick one, several or all, and the same files go to each in turn",
-    "Feature: Deploy with a multi-target temporary mapping asks which single target to use"
+    "Feature: VPN keep-alive soft circuit — WAN gate, long backoff, cool-down retries for multi-hour/48h+ VPN outages without storming OpenVPN",
+    "Feature: OpenVPN launch debounce (~90s) so Windows is not flooded with kill/relaunch during outages",
+    "Feature: Modem auto-reboot from cellular link status (not 8.8.8.8), with Windows toast+tray warning and rate caps",
+    "Feature: After package/top-up SMS — one modem reboot then one VPN connect; no-credit captive (my.mci.ir only) no longer triggers reboot storms; domestic-first underlay probes"
   ],
   "mandatory": false,
-  "publishedUtc": "2026-11-18T09:49:37Z"
+  "publishedUtc": "2026-12-02T11:58:42Z"
 }

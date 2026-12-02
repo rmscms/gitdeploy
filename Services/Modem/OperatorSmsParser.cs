@@ -103,10 +103,69 @@ namespace GitDeployPro.Services.Modem
                 return SmsKind.Usage;
             }
 
+            if (TryParseDataRestored(text, out _))
+            {
+                return SmsKind.Package;
+            }
+
             var t = Normalize(text ?? string.Empty);
             return UrlRegex.IsMatch(t) || t.Contains("تخفیف") || t.Contains("جشنواره") || t.Contains("شارژ")
                 ? SmsKind.Promo
                 : SmsKind.Other;
+        }
+
+        /// <summary>
+        /// True when the SMS means data/credit is available again (package activation or successful top-up).
+        /// Used to reconnect VPN after "only my.mci.ir works" no-credit captive state — without rebooting the modem.
+        /// </summary>
+        public static bool TryParseDataRestored(string? text, out string reason)
+        {
+            reason = "";
+            if (TryParsePackage(text, out _))
+            {
+                reason = "package-activated";
+                return true;
+            }
+
+            var t = Normalize(text ?? string.Empty);
+            if (t.Length == 0)
+            {
+                return false;
+            }
+
+            // Pure ads: ignore.
+            if ((t.Contains("تخفیف") || t.Contains("جشنواره") || t.Contains("کد ") || t.Contains("کد:"))
+                && !t.Contains("فعال")
+                && !t.Contains("موفق"))
+            {
+                return false;
+            }
+
+            // Usage / finished reports are not a restore signal.
+            if (TryParseUsagePercent(text, out var pct) && pct >= 100)
+            {
+                return false;
+            }
+
+            if (t.Contains("شارژ") && (t.Contains("شد") || t.Contains("موفق") || t.Contains("انجام") || t.Contains("افزایش")))
+            {
+                reason = "top-up";
+                return true;
+            }
+
+            if (t.Contains("اعتبار") && (t.Contains("افزایش") || t.Contains("اضافه") || t.Contains("شارژ")))
+            {
+                reason = "credit";
+                return true;
+            }
+
+            if (t.Contains("بسته") && t.Contains("اینترنت") && (t.Contains("فعال") || t.Contains("تمدید")))
+            {
+                reason = "package-renewed";
+                return true;
+            }
+
+            return false;
         }
 
         public static IReadOnlyList<string> ExtractLinks(string? text) =>

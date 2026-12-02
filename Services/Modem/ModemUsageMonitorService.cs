@@ -8,7 +8,10 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using GitDeployPro.Services.Localization;
+using GitDeployPro.Services.Network;
 using GitDeployPro.Services.Telegram;
+using GitDeployPro.Services.Vpn;
+using Forms = System.Windows.Forms;
 
 namespace GitDeployPro.Services.Modem
 {
@@ -73,6 +76,11 @@ namespace GitDeployPro.Services.Modem
         private CancellationTokenSource? _cts;
         private ModemSnapshot _latest = new() { Enabled = false };
         private bool _disposed;
+        private int _wanFailStreak;
+        private bool _wanWasDown;
+        private bool _underlayWasDown;
+        private bool _rebootInFlight;
+        private DateTime _lastDataRestoredVpnUtc = DateTime.MinValue;
 
         public event EventHandler<ModemSnapshot>? SnapshotChanged;
 
@@ -272,7 +280,390 @@ namespace GitDeployPro.Services.Modem
                 Debug.WriteLine("[ModemUsageMonitor] alert: " + ex.Message);
             }
 
+            try
+            {
+                await ConsiderWanRecoveryAsync(cfg, driver, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("[ModemUsageMonitor] wan-recovery: " + ex.Message);
+            }
+
             return snapshot;
+        }
+
+        /// <summary>
+        /// Two different outages:
+        /// 1) Cellular link down → optional auto-reboot (rate-limited).
+        /// 2) Cellular up but underlay dead (no credit / only my.mci.ir) → NEVER reboot;
+        ///    when underlay returns (or SMS says package/top-up), reconnect VPN once.
+        /// </summary>
+        private async Task ConsiderWanRecoveryAsync(
+            ConfigurationService.GlobalConfig cfg,
+            IModemDriver driver,
+            CancellationToken ct)
+        {
+            var link = await driver.GetLinkStatusAsync(BuildConnection(), ct).ConfigureAwait(false);
+            if (!link.Success)
+            {
+                Debug.WriteLine("[ModemUsageMonitor] link status: " + link.Error);
+                return;
+            }
+
+            var hosts = InternetReachability.ParseHosts(
+                cfg.VpnWanProbeHosts,
+                InternetReachability.DefaultWanHosts);
+            var underlayUp = await InternetReachability
+                .IsWanReachableAsync(hosts, timeoutMs: 2000, ct)
+                .ConfigureAwait(false);
+
+            if (link.IsConnected)
+            {
+                _wanFailStreak = 0;
+
+                // Captive / no-credit: SIM session is up but real sites/DNS fail.
+                if (!underlayUp)
+                {
+                    _underlayWasDown = true;
+                    if (_wanWasDown)
+                    {
+                        // Cellular came back but still no usable data — wait for credit/SMS/probes.
+                        _wanWasDown = false;
+                    }
+
+                    return;
+                }
+
+                if (_wanWasDown || _underlayWasDown)
+                {
+                    _wanWasDown = false;
+                    _underlayWasDown = false;
+                    await TryReconnectVpnAfterDataRestoredAsync(
+                            cfg,
+                            "Underlay reachable again (credit/package restored?) — connecting VPN once…",
+                            ct)
+                        .ConfigureAwait(false);
+                }
+
+                return;
+            }
+
+            // Cellular/WAN session down on the modem itself.
+            _wanWasDown = true;
+            _underlayWasDown = true;
+            _wanFailStreak++;
+
+            if (!cfg.ModemAutoRebootEnabled || _rebootInFlight)
+            {
+                return;
+            }
+
+            var needFails = Math.Clamp(
+                cfg.ModemWanFailBeforeReboot <= 0 ? 5 : cfg.ModemWanFailBeforeReboot,
+                2,
+                30);
+            if (_wanFailStreak < needFails)
+            {
+                return;
+            }
+
+            if (string.IsNullOrWhiteSpace(cfg.ModemPassword))
+            {
+                Debug.WriteLine("[ModemUsageMonitor] auto-reboot skipped: modem password empty.");
+                return;
+            }
+
+            var warnBody = Loc.T(
+                "modem.reboot.warnBody",
+                link.RawStatus,
+                _wanFailStreak.ToString(CultureInfo.InvariantCulture));
+            if (string.IsNullOrWhiteSpace(warnBody) || warnBody.StartsWith("modem.", StringComparison.Ordinal))
+            {
+                warnBody =
+                    $"Cellular link down (status {link.RawStatus}) for {_wanFailStreak} polls. Rebooting modem in 8 seconds…";
+            }
+
+            await TryRebootModemOnceAsync(cfg, driver, ct, warnBody).ConfigureAwait(false);
+        }
+
+        /// <summary>
+        /// One modem reboot with Windows alert + 8s delay + rate caps.
+        /// Used for cellular-down recovery and after new package/top-up SMS.
+        /// </summary>
+        private async Task<bool> TryRebootModemOnceAsync(
+            ConfigurationService.GlobalConfig cfg,
+            IModemDriver driver,
+            CancellationToken ct,
+            string warnBody)
+        {
+            if (_rebootInFlight)
+            {
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(cfg.ModemPassword))
+            {
+                Debug.WriteLine("[ModemUsageMonitor] reboot skipped: modem password empty.");
+                return false;
+            }
+
+            if (!CanAutoReboot(cfg, out var reason))
+            {
+                Debug.WriteLine("[ModemUsageMonitor] reboot blocked: " + reason);
+                return false;
+            }
+
+            _rebootInFlight = true;
+            try
+            {
+                NotifyReboot(cfg, warnBody, forceWindowsAlert: true);
+
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(8), ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+
+                await driver.RebootAsync(BuildConnection(), ct).ConfigureAwait(false);
+                RecordReboot(cfg);
+                _wanFailStreak = 0;
+
+                var doneBody = Loc.T("modem.reboot.doneBody");
+                if (string.IsNullOrWhiteSpace(doneBody) || doneBody.StartsWith("modem.", StringComparison.Ordinal))
+                {
+                    doneBody = "Modem reboot command sent. Waiting for it to come back…";
+                }
+
+                NotifyReboot(cfg, doneBody, forceWindowsAlert: true);
+
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(90), ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+
+                return true;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                NotifyReboot(cfg, "Modem reboot failed: " + ex.Message, forceWindowsAlert: true);
+                return false;
+            }
+            finally
+            {
+                _rebootInFlight = false;
+            }
+        }
+
+        private static bool CanAutoReboot(ConfigurationService.GlobalConfig cfg, out string reason)
+        {
+            var history = ParseRebootHistory(cfg.ModemRebootHistoryUtc);
+            var now = DateTime.UtcNow;
+            var perHour = Math.Clamp(cfg.ModemAutoRebootMaxPerHour <= 0 ? 1 : cfg.ModemAutoRebootMaxPerHour, 1, 5);
+            var perDay = Math.Clamp(cfg.ModemAutoRebootMaxPerDay <= 0 ? 3 : cfg.ModemAutoRebootMaxPerDay, 1, 12);
+            var hourCount = history.Count(t => now - t <= TimeSpan.FromHours(1));
+            var dayCount = history.Count(t => now - t <= TimeSpan.FromHours(24));
+            if (hourCount >= perHour)
+            {
+                reason = $"hour cap ({hourCount}/{perHour})";
+                return false;
+            }
+
+            if (dayCount >= perDay)
+            {
+                reason = $"day cap ({dayCount}/{perDay})";
+                return false;
+            }
+
+            reason = string.Empty;
+            return true;
+        }
+
+        private void RecordReboot(ConfigurationService.GlobalConfig cfg)
+        {
+            var history = ParseRebootHistory(cfg.ModemRebootHistoryUtc);
+            history.Add(DateTime.UtcNow);
+            history = history
+                .Where(t => DateTime.UtcNow - t <= TimeSpan.FromDays(2))
+                .OrderBy(t => t)
+                .TakeLast(20)
+                .ToList();
+            var serialized = string.Join(";", history.Select(t => t.ToString("o", CultureInfo.InvariantCulture)));
+            _config.UpdateGlobalConfig(c => c.ModemRebootHistoryUtc = serialized);
+        }
+
+        private static List<DateTime> ParseRebootHistory(string? raw)
+        {
+            var list = new List<DateTime>();
+            foreach (var part in (raw ?? string.Empty).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (DateTime.TryParse(
+                        part,
+                        CultureInfo.InvariantCulture,
+                        DateTimeStyles.RoundtripKind | DateTimeStyles.AssumeUniversal,
+                        out var dt))
+                {
+                    list.Add(dt.ToUniversalTime());
+                }
+            }
+
+            return list;
+        }
+
+        private void NotifyReboot(
+            ConfigurationService.GlobalConfig cfg,
+            string body,
+            bool forceWindowsAlert = false)
+        {
+            var title = Loc.T("modem.reboot.title");
+            if (string.IsNullOrWhiteSpace(title) || title.StartsWith("modem.", StringComparison.Ordinal))
+            {
+                title = "Modem reboot";
+            }
+
+            if (forceWindowsAlert)
+            {
+                // Critical path: always toast + tray balloon so the user can see it on Windows.
+                new NotificationService().ShowWindowsAlert(title, body, Forms.ToolTipIcon.Warning);
+            }
+            else if (cfg.ModemAlertToast)
+            {
+                new NotificationService().ShowToast(title, body);
+            }
+
+            if (cfg.ModemAlertTelegram)
+            {
+                TryNotifyTelegram(cfg, "🔁 " + title + "\n" + body);
+            }
+        }
+
+        /// <summary>
+        /// After new package / top-up SMS: notify → reboot modem once → then VPN once.
+        /// Captive portal (only my.mci.ir) often needs a reboot after credit returns.
+        /// </summary>
+        private async Task RebootAfterNewPackageSmsAsync(
+            ConfigurationService.GlobalConfig cfg,
+            IModemDriver driver,
+            string message,
+            CancellationToken ct)
+        {
+            if ((DateTime.UtcNow - _lastDataRestoredVpnUtc).TotalMinutes < 3)
+            {
+                return;
+            }
+
+            _lastDataRestoredVpnUtc = DateTime.UtcNow;
+            _underlayWasDown = false;
+
+            var title = Loc.T("modem.dataRestored.title");
+            if (string.IsNullOrWhiteSpace(title) || title.StartsWith("modem.", StringComparison.Ordinal))
+            {
+                title = "New package / top-up";
+            }
+
+            var body = string.IsNullOrWhiteSpace(message) || message.StartsWith("modem.", StringComparison.Ordinal)
+                ? "New package detected — rebooting modem once, then connecting VPN…"
+                : message;
+
+            new NotificationService().ShowWindowsAlert(title, body, Forms.ToolTipIcon.Info);
+            if (cfg.ModemAlertTelegram)
+            {
+                TryNotifyTelegram(cfg, "📶 " + title + "\n" + body);
+            }
+
+            var warn = Loc.T("modem.reboot.afterPackageWarn");
+            if (string.IsNullOrWhiteSpace(warn) || warn.StartsWith("modem.", StringComparison.Ordinal))
+            {
+                warn = "New package/top-up SMS — rebooting modem in 8 seconds (once)…";
+            }
+
+            var rebooted = await TryRebootModemOnceAsync(cfg, driver, ct, warn).ConfigureAwait(false);
+
+            if (!cfg.VpnEnabled)
+            {
+                return;
+            }
+
+            try
+            {
+                // If reboot was rate-limited, still try VPN; otherwise wait already happened inside reboot.
+                if (!rebooted)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+                }
+
+                await VpnKeepAliveService.Instance.ConnectNowAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("[ModemUsageMonitor] VPN after package reboot: " + ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// Underlay came back without a package SMS (e.g. credit restored silently): VPN once, no reboot.
+        /// </summary>
+        private async Task TryReconnectVpnAfterDataRestoredAsync(
+            ConfigurationService.GlobalConfig cfg,
+            string message,
+            CancellationToken ct)
+        {
+            if ((DateTime.UtcNow - _lastDataRestoredVpnUtc).TotalMinutes < 3)
+            {
+                return;
+            }
+
+            _lastDataRestoredVpnUtc = DateTime.UtcNow;
+
+            var title = Loc.T("modem.dataRestored.title");
+            if (string.IsNullOrWhiteSpace(title) || title.StartsWith("modem.", StringComparison.Ordinal))
+            {
+                title = "Data restored";
+            }
+
+            var body = string.IsNullOrWhiteSpace(message) || message.StartsWith("modem.", StringComparison.Ordinal)
+                ? "SIM data looks available again — connecting VPN once…"
+                : message;
+
+            new NotificationService().ShowWindowsAlert(title, body, Forms.ToolTipIcon.Info);
+
+            if (cfg.ModemAlertTelegram)
+            {
+                TryNotifyTelegram(cfg, "📶 " + title + "\n" + body);
+            }
+
+            if (!cfg.VpnEnabled)
+            {
+                return;
+            }
+
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+                await VpnKeepAliveService.Instance.ConnectNowAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Debug.WriteLine("[ModemUsageMonitor] VPN after data restored: " + ex.Message);
+            }
         }
 
         // ---- operator SMS ---------------------------------------------------------------
@@ -347,9 +738,34 @@ namespace GitDeployPro.Services.Modem
                         {
                             NotifyPackageAdded(cfg, pkg, total);
                         }
+
+                        // New package: one modem reboot (clears captive/no-credit state), then VPN once.
+                        await RebootAfterNewPackageSmsAsync(
+                                cfg,
+                                driver,
+                                Loc.T(
+                                    "modem.dataRestored.packageSms",
+                                    pkg.Gb.ToString("0.##", CultureInfo.InvariantCulture)),
+                                ct)
+                            .ConfigureAwait(false);
+                    }
+                    else if (OperatorSmsParser.TryParseDataRestored(m.Text, out var restoreReason))
+                    {
+                        await RebootAfterNewPackageSmsAsync(
+                                cfg,
+                                driver,
+                                Loc.T("modem.dataRestored.sms", restoreReason),
+                                ct)
+                            .ConfigureAwait(false);
                     }
                     else if (OperatorSmsParser.TryParseUsagePercent(m.Text, out var pct))
                     {
+                        if (pct >= 100)
+                        {
+                            // Plan finished: expect captive portal until next top-up/package SMS.
+                            _underlayWasDown = true;
+                        }
+
                         NotifyOperatorSms(cfg, pct, m);
                     }
                 }

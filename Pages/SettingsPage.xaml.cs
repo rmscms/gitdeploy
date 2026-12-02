@@ -3403,6 +3403,25 @@ namespace GitDeployPro.Pages
                 VpnProbeHostTextBox.Text = globalConfig.VpnHealthProbeHost ?? string.Empty;
             }
 
+            if (VpnRequireWanCheckBox != null)
+            {
+                VpnRequireWanCheckBox.IsChecked = globalConfig.VpnRequireWanForReconnect;
+            }
+
+            if (VpnWanHostsTextBox != null)
+            {
+                var hosts = globalConfig.VpnWanProbeHosts?.Trim() ?? string.Empty;
+                // Migrate old international-only default so wartime blocks don't look like dead WAN.
+                if (string.IsNullOrWhiteSpace(hosts)
+                    || string.Equals(hosts, "1.1.1.1,8.8.8.8", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(hosts, "8.8.8.8,1.1.1.1", StringComparison.OrdinalIgnoreCase))
+                {
+                    hosts = "178.22.122.100,185.51.200.2,1.1.1.1,8.8.8.8";
+                }
+
+                VpnWanHostsTextBox.Text = hosts;
+            }
+
             RefreshVpnProfiles(globalConfig.VpnProfileName);
             ApplyVpnStatusUi(VpnKeepAliveService.Instance.State, VpnKeepAliveService.Instance.StatusMessage);
         }
@@ -3440,6 +3459,10 @@ namespace GitDeployPro.Pages
 
             cfg.VpnMaxReconnectAttempts = maxAttempts;
             cfg.VpnHealthProbeHost = VpnProbeHostTextBox?.Text?.Trim() ?? string.Empty;
+            cfg.VpnRequireWanForReconnect = VpnRequireWanCheckBox?.IsChecked != false;
+            cfg.VpnWanProbeHosts = string.IsNullOrWhiteSpace(VpnWanHostsTextBox?.Text)
+                ? "178.22.122.100,185.51.200.2,1.1.1.1,8.8.8.8"
+                : VpnWanHostsTextBox!.Text.Trim();
         }
 
         private string GetSelectedVpnProviderId()
@@ -3631,6 +3654,34 @@ namespace GitDeployPro.Pages
             ModemAlertToastCheckBox.IsChecked = cfg.ModemAlertToast;
             ModemCountUploadCheckBox.IsChecked = cfg.ModemCountUpload;
             ModemReadSmsCheckBox.IsChecked = cfg.ModemReadSms;
+            if (ModemAutoRebootCheckBox != null)
+            {
+                ModemAutoRebootCheckBox.IsChecked = cfg.ModemAutoRebootEnabled;
+            }
+
+            if (ModemWanFailsTextBox != null)
+            {
+                ModemWanFailsTextBox.Text = Math.Clamp(
+                    cfg.ModemWanFailBeforeReboot <= 0 ? 5 : cfg.ModemWanFailBeforeReboot,
+                    2,
+                    30).ToString();
+            }
+
+            if (ModemRebootHourTextBox != null)
+            {
+                ModemRebootHourTextBox.Text = Math.Clamp(
+                    cfg.ModemAutoRebootMaxPerHour <= 0 ? 1 : cfg.ModemAutoRebootMaxPerHour,
+                    1,
+                    5).ToString();
+            }
+
+            if (ModemRebootDayTextBox != null)
+            {
+                ModemRebootDayTextBox.Text = Math.Clamp(
+                    cfg.ModemAutoRebootMaxPerDay <= 0 ? 3 : cfg.ModemAutoRebootMaxPerDay,
+                    1,
+                    12).ToString();
+            }
         }
 
         private void PersistModemFields(ConfigurationService.GlobalConfig cfg)
@@ -3658,6 +3709,16 @@ namespace GitDeployPro.Pages
             cfg.ModemAlertToast = ModemAlertToastCheckBox?.IsChecked == true;
             cfg.ModemCountUpload = ModemCountUploadCheckBox?.IsChecked == true;
             cfg.ModemReadSms = ModemReadSmsCheckBox?.IsChecked == true;
+            cfg.ModemAutoRebootEnabled = ModemAutoRebootCheckBox?.IsChecked == true;
+            cfg.ModemWanFailBeforeReboot = int.TryParse(ModemWanFailsTextBox?.Text?.Trim(), out var fails) && fails > 0
+                ? Math.Clamp(fails, 2, 30)
+                : 5;
+            cfg.ModemAutoRebootMaxPerHour = int.TryParse(ModemRebootHourTextBox?.Text?.Trim(), out var perHour) && perHour > 0
+                ? Math.Clamp(perHour, 1, 5)
+                : 1;
+            cfg.ModemAutoRebootMaxPerDay = int.TryParse(ModemRebootDayTextBox?.Text?.Trim(), out var perDay) && perDay > 0
+                ? Math.Clamp(perDay, 1, 12)
+                : 3;
         }
 
         private void ModemSaveButton_Click(object sender, RoutedEventArgs e)

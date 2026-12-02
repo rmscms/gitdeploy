@@ -60,6 +60,8 @@ namespace GitDeployPro.Services.Vpn
         {
             var profileId = NormalizeProfileId(profileName);
             EnsureExe(exePath);
+            // Global debounce: avoid Windows launch throttling during long outages.
+            await VpnLaunchCoordinator.WaitTurnAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
             // OpenVPN Connect ignores --connect-shortcut on a running instance.
             // Verified working path: stop processes, then cold-start with the flag.
             await StopOpenVpnConnectProcessesAsync(cancellationToken).ConfigureAwait(false);
@@ -71,6 +73,7 @@ namespace GitDeployPro.Services.Vpn
         public async Task DisconnectAsync(string exePath, string profileName, CancellationToken cancellationToken)
         {
             EnsureExe(exePath);
+            await VpnLaunchCoordinator.WaitTurnAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
             await StopOpenVpnConnectProcessesAsync(cancellationToken).ConfigureAwait(false);
             await Task.Delay(1200, cancellationToken).ConfigureAwait(false);
             // Bring UI back in a disconnected state (same cold-start requirement).

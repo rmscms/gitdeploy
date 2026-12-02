@@ -26,6 +26,31 @@ namespace GitDeployPro.Services.Modem
         Task DeleteSmsAsync(ModemConnection connection, IReadOnlyList<string> ids, CancellationToken cancellationToken);
 
         Task SendSmsAsync(ModemConnection connection, string phone, string text, CancellationToken cancellationToken);
+
+        /// <summary>Hardware reboot when supported (Huawei HiLink device/control). Otherwise throws.</summary>
+        Task RebootAsync(ModemConnection connection, CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Cellular/WAN link as reported by the modem itself (not public ICMP).
+        /// Used so international blocks (8.8.8.8 dead) do not trigger modem reboot.
+        /// </summary>
+        Task<ModemLinkStatus> GetLinkStatusAsync(ModemConnection connection, CancellationToken cancellationToken);
+    }
+
+    public sealed class ModemLinkStatus
+    {
+        public bool Success { get; init; }
+        public string Error { get; init; } = "";
+
+        /// <summary>True when the modem reports an active cellular/WAN data session.</summary>
+        public bool IsConnected { get; init; }
+
+        /// <summary>Raw ConnectionStatus (or equivalent) from the modem API.</summary>
+        public string RawStatus { get; init; } = "";
+
+        public string Summary { get; init; } = "";
+
+        public static ModemLinkStatus Failed(string error) => new() { Success = false, Error = error };
     }
 
     public enum ModemSmsBox
