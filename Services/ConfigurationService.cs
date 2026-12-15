@@ -44,6 +44,9 @@ namespace GitDeployPro.Services
             /// <summary>Trusted Telegram SSH presets (inline buttons, per project).</summary>
             public List<TelegramTerminalCommand> TelegramTerminalCommands { get; set; } = new();
 
+            /// <summary>Multi-group / topic Telegram Ops &amp; fixed-project routing rules.</summary>
+            public List<TelegramGroupRule> TelegramGroupRules { get; set; } = new();
+
             /// <summary>
             /// Saved-commands UI: "dock" (strip above terminal) or "float" (helper tool window).
             /// </summary>
@@ -321,6 +324,9 @@ namespace GitDeployPro.Services
 
             /// <summary>Package activations already added to the plan (date|GB|days) so each counts once.</summary>
             public List<string> ModemAppliedPackages { get; set; } = new();
+
+            /// <summary>Modem SMS ids that already triggered package/top-up reboot/VPN (prevents repeat alerts).</summary>
+            public List<string> ModemHandledRestoreSmsIds { get; set; } = new();
 
             /// <summary>When true, reboot the HiLink modem if LAN works but WAN stays down.</summary>
             public bool ModemAutoRebootEnabled { get; set; }

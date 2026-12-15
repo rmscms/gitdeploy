@@ -1740,6 +1740,23 @@
                             <Expander.Header>
                                 <StackPanel Orientation="Horizontal">
                                     <Border Width="30" Height="30" CornerRadius="8" Background="{DynamicResource Accent.Soft}" Margin="0,0,10,0" VerticalAlignment="Center">
+                                        <Path behaviors:AppIcon.Kind="chat" behaviors:AppIcon.Size="16" TextElement.Foreground="{DynamicResource Accent.Primary}" />
+                                    </Border>
+                                    <StackPanel>
+                                        <TextBlock Text="Telegram group rules (Ops &amp; multi-group)" FontWeight="SemiBold" FontSize="13" />
+                                        <TextBlock Text="Isolated group/topic routing with custom prompts, AI engine override, or structured JSON webhooks."
+                                                   FontSize="10"
+                                                   Foreground="{StaticResource Text.Muted}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Expander.Header>
+                            <controls:TelegramGroupRulesPanel x:Name="TelegramGroupRulesPanel" />
+                        </Expander>
+
+                        <Expander Style="{StaticResource Settings.Expander}" IsExpanded="True" Margin="0,12,0,0">
+                            <Expander.Header>
+                                <StackPanel Orientation="Horizontal">
+                                    <Border Width="30" Height="30" CornerRadius="8" Background="{DynamicResource Accent.Soft}" Margin="0,0,10,0" VerticalAlignment="Center">
                                         <Path behaviors:AppIcon.Kind="key" behaviors:AppIcon.Size="16" TextElement.Foreground="{DynamicResource Accent.Primary}" />
                                     </Border>
                                     <StackPanel>

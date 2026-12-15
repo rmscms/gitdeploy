@@ -678,6 +678,8 @@ namespace GitDeployPro.Controls
 
         private async void TerminalControl_Unloaded(object sender, RoutedEventArgs e)
         {
+            EditorKeyboardScope.SetTerminalInputOwner(this, false);
+
             lock (_activeTerminals)
             {
                 _activeTerminals.Remove(this);

@@ -548,16 +548,17 @@ namespace GitDeployPro.Services.Modem
         }
 
         /// <summary>
-        /// After new package / top-up SMS: notify → reboot modem once → then VPN once.
+        /// After new package / top-up SMS: notify → optional reboot → VPN once.
         /// Captive portal (only my.mci.ir) often needs a reboot after credit returns.
         /// </summary>
         private async Task RebootAfterNewPackageSmsAsync(
             ConfigurationService.GlobalConfig cfg,
             IModemDriver driver,
             string message,
-            CancellationToken ct)
+            CancellationToken ct,
+            bool rebootAllowed)
         {
-            if ((DateTime.UtcNow - _lastDataRestoredVpnUtc).TotalMinutes < 3)
+            if ((DateTime.UtcNow - _lastDataRestoredVpnUtc).TotalMinutes < 15)
             {
                 return;
             }
@@ -572,7 +573,9 @@ namespace GitDeployPro.Services.Modem
             }
 
             var body = string.IsNullOrWhiteSpace(message) || message.StartsWith("modem.", StringComparison.Ordinal)
-                ? "New package detected — rebooting modem once, then connecting VPN…"
+                ? rebootAllowed
+                    ? "New package detected — rebooting modem once, then connecting VPN…"
+                    : "New package detected — connecting VPN once (auto-reboot off)…"
                 : message;
 
             new NotificationService().ShowWindowsAlert(title, body, Forms.ToolTipIcon.Info);
@@ -581,13 +584,17 @@ namespace GitDeployPro.Services.Modem
                 TryNotifyTelegram(cfg, "📶 " + title + "\n" + body);
             }
 
-            var warn = Loc.T("modem.reboot.afterPackageWarn");
-            if (string.IsNullOrWhiteSpace(warn) || warn.StartsWith("modem.", StringComparison.Ordinal))
+            var rebooted = false;
+            if (rebootAllowed)
             {
-                warn = "New package/top-up SMS — rebooting modem in 8 seconds (once)…";
-            }
+                var warn = Loc.T("modem.reboot.afterPackageWarn");
+                if (string.IsNullOrWhiteSpace(warn) || warn.StartsWith("modem.", StringComparison.Ordinal))
+                {
+                    warn = "New package/top-up SMS — rebooting modem in 8 seconds (once)…";
+                }
 
-            var rebooted = await TryRebootModemOnceAsync(cfg, driver, ct, warn).ConfigureAwait(false);
+                rebooted = await TryRebootModemOnceAsync(cfg, driver, ct, warn).ConfigureAwait(false);
+            }
 
             if (!cfg.VpnEnabled)
             {
@@ -596,7 +603,7 @@ namespace GitDeployPro.Services.Modem
 
             try
             {
-                // If reboot was rate-limited, still try VPN; otherwise wait already happened inside reboot.
+                // If reboot was skipped or rate-limited, still try VPN after a short delay.
                 if (!rebooted)
                 {
                     await Task.Delay(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
@@ -622,7 +629,7 @@ namespace GitDeployPro.Services.Modem
             string message,
             CancellationToken ct)
         {
-            if ((DateTime.UtcNow - _lastDataRestoredVpnUtc).TotalMinutes < 3)
+            if ((DateTime.UtcNow - _lastDataRestoredVpnUtc).TotalMinutes < 15)
             {
                 return;
             }
@@ -732,30 +739,51 @@ namespace GitDeployPro.Services.Modem
                         continue;
                     }
 
+                    AdvanceSmsWatermark(m.Date, ref lastDate, ref newest);
+
                     if (OperatorSmsParser.TryParsePackage(m.Text, out var pkg))
                     {
                         if (TryApplyPackage(m, pkg, out var total))
                         {
                             NotifyPackageAdded(cfg, pkg, total);
                         }
+                        else if (IsPackageApplied(m, pkg))
+                        {
+                            // Package already on the plan — never reboot again (2.8.40 re-alerted after reboot reset watermark).
+                            TryMarkRestoreSmsHandled(m);
+                            continue;
+                        }
 
-                        // New package: one modem reboot (clears captive/no-credit state), then VPN once.
+                        if (!TryMarkRestoreSmsHandled(m))
+                        {
+                            continue;
+                        }
+
+                        var rebootAllowed = cfg.ModemAutoRebootEnabled;
+                        var bodyKey = rebootAllowed ? "modem.dataRestored.packageSms" : "modem.dataRestored.packageSmsVpnOnly";
                         await RebootAfterNewPackageSmsAsync(
                                 cfg,
                                 driver,
-                                Loc.T(
-                                    "modem.dataRestored.packageSms",
-                                    pkg.Gb.ToString("0.##", CultureInfo.InvariantCulture)),
-                                ct)
+                                Loc.T(bodyKey, pkg.Gb.ToString("0.##", CultureInfo.InvariantCulture)),
+                                ct,
+                                rebootAllowed)
                             .ConfigureAwait(false);
                     }
                     else if (OperatorSmsParser.TryParseDataRestored(m.Text, out var restoreReason))
                     {
+                        if (!TryMarkRestoreSmsHandled(m))
+                        {
+                            continue;
+                        }
+
+                        var rebootAllowed = cfg.ModemAutoRebootEnabled;
+                        var bodyKey = rebootAllowed ? "modem.dataRestored.sms" : "modem.dataRestored.smsVpnOnly";
                         await RebootAfterNewPackageSmsAsync(
                                 cfg,
                                 driver,
-                                Loc.T("modem.dataRestored.sms", restoreReason),
-                                ct)
+                                Loc.T(bodyKey, restoreReason),
+                                ct,
+                                rebootAllowed)
                             .ConfigureAwait(false);
                     }
                     else if (OperatorSmsParser.TryParseUsagePercent(m.Text, out var pct))
@@ -851,6 +879,58 @@ namespace GitDeployPro.Services.Modem
             var key = sms.Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "|"
                       + pkg.Gb.ToString("0.##", CultureInfo.InvariantCulture) + "|" + pkg.Days.ToString(CultureInfo.InvariantCulture);
             return _config.LoadGlobalConfig().ModemAppliedPackages?.Contains(key) == true;
+        }
+
+        /// <summary>Persists the SMS watermark immediately so a long reboot cannot re-process the same inbox row.</summary>
+        private void AdvanceSmsWatermark(DateTime smsDate, ref DateTime lastDate, ref DateTime newest)
+        {
+            if (smsDate > newest)
+            {
+                newest = smsDate;
+            }
+
+            if (smsDate > lastDate)
+            {
+                lastDate = smsDate;
+                var iso = smsDate.ToString("o", CultureInfo.InvariantCulture);
+                _config.UpdateGlobalConfig(c => c.ModemSmsLastDate = iso);
+            }
+        }
+
+        /// <summary>True the first time we handle this SMS id for package/top-up recovery.</summary>
+        private bool TryMarkRestoreSmsHandled(ModemSms sms)
+        {
+            var id = BuildRestoreSmsId(sms);
+            var added = false;
+            _config.UpdateGlobalConfig(c =>
+            {
+                c.ModemHandledRestoreSmsIds ??= new List<string>();
+                if (c.ModemHandledRestoreSmsIds.Contains(id))
+                {
+                    return;
+                }
+
+                c.ModemHandledRestoreSmsIds.Add(id);
+                while (c.ModemHandledRestoreSmsIds.Count > 100)
+                {
+                    c.ModemHandledRestoreSmsIds.RemoveAt(0);
+                }
+
+                added = true;
+            });
+            return added;
+        }
+
+        private static string BuildRestoreSmsId(ModemSms sms)
+        {
+            if (!string.IsNullOrWhiteSpace(sms.Id))
+            {
+                return sms.Id.Trim();
+            }
+
+            var textKey = OperatorSmsParser.Normalize(sms.Text);
+            return sms.Date.ToString("o", CultureInfo.InvariantCulture) + "|"
+                   + StringComparer.Ordinal.GetHashCode(textKey).ToString(CultureInfo.InvariantCulture);
         }
 
         private void NotifyPackageAdded(ConfigurationService.GlobalConfig cfg, PackageInfo pkg, double total)

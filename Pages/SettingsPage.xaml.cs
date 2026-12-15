@@ -467,6 +467,7 @@ namespace GitDeployPro.Pages
             {
                 var projectPath = _configService.LoadGlobalConfig().LastProjectPath;
                 TelegramTerminalCommandsPanel?.Reload(projectPath);
+                TelegramGroupRulesPanel?.Reload();
             }
         }
 
@@ -912,6 +913,7 @@ namespace GitDeployPro.Pages
             UpdateDangerZoneUi(path);
             TerminalSuggestionsPanel?.Reload(path);
             TelegramTerminalCommandsPanel?.Reload(path);
+            TelegramGroupRulesPanel?.Reload();
         }
 
         private void UpdateDangerZoneUi(string? path)

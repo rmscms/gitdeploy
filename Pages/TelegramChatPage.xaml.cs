@@ -265,6 +265,32 @@ namespace GitDeployPro.Pages
             manageItem.Click += (_, _) => OpenManageWorkspace(vm.ProjectPath);
             menu.Items.Add(manageItem);
 
+            var linkedRules = TelegramGroupRuleStore.FindByProjectPath(vm.ProjectPath)
+                .Where(r => r.RoleMode == TelegramGroupRoleMode.CodingProject)
+                .ToList();
+            if (linkedRules.Count > 0)
+            {
+                var first = linkedRules[0];
+                var label = first.MessageThreadId is > 0
+                    ? $"Edit linked Telegram group ({first.ChatId} #{first.MessageThreadId.Value})…"
+                    : $"Edit linked Telegram group ({first.ChatId})…";
+                var editGroupItem = new MenuItem { Header = label };
+                editGroupItem.Click += (_, _) => OpenProjectGroupRuleDialog(vm.ProjectPath, existing: first);
+                menu.Items.Add(editGroupItem);
+
+                var addAnotherItem = new MenuItem { Header = "Connect to another Telegram group / topic…" };
+                addAnotherItem.Click += (_, _) => OpenProjectGroupRuleDialog(vm.ProjectPath, existing: null);
+                menu.Items.Add(addAnotherItem);
+            }
+            else
+            {
+                var connectGroupItem = new MenuItem { Header = "Connect to Telegram group / topic…" };
+                connectGroupItem.Click += (_, _) => OpenProjectGroupRuleDialog(vm.ProjectPath, existing: null);
+                menu.Items.Add(connectGroupItem);
+            }
+
+            menu.Items.Add(new Separator());
+
             var clearItem = new MenuItem { Header = Loc.T("telegram.threadClearMenu") };
             clearItem.Click += (_, _) => ClearLocalChatForPath(vm.ProjectPath);
             menu.Items.Add(clearItem);
@@ -272,6 +298,57 @@ namespace GitDeployPro.Pages
             row.ContextMenu = menu;
             menu.IsOpen = true;
             e.Handled = true;
+        }
+
+        private void OpenProjectGroupRuleDialog(string projectPath, TelegramGroupRule? existing)
+        {
+            if (string.IsNullOrWhiteSpace(projectPath) || TelegramPaths.IsUnassigned(projectPath))
+            {
+                return;
+            }
+
+            TelegramGroupRule? prefill = null;
+            if (existing == null)
+            {
+                var globalCfg = _config.LoadGlobalConfig();
+                prefill = new TelegramGroupRule
+                {
+                    Enabled = true,
+                    Title = TelegramPaths.DisplayName(projectPath),
+                    ProjectPath = TelegramGroupRuleStore.NormalizeProjectPath(projectPath),
+                    AllowedUserIds = (globalCfg.TelegramAllowedUserIds ?? string.Empty).Trim(),
+                    RoleMode = TelegramGroupRoleMode.CodingProject,
+                    ExecutionMode = TelegramGroupExecutionMode.AgentDirect,
+                    TriggerMode = TelegramGroupTriggerMode.AllMessages,
+                    StatelessPerMessage = false,
+                    ReplyToTriggerMessage = true,
+                    AllowCodingCommands = true
+                };
+            }
+
+            var dialog = new TelegramGroupRuleDialog(existing, prefill)
+            {
+                Owner = Window.GetWindow(this)
+            };
+            if (dialog.ShowDialog() != true || dialog.Result == null)
+            {
+                return;
+            }
+
+            var all = TelegramGroupRuleStore.LoadAll();
+            var idx = all.FindIndex(r =>
+                string.Equals(r.Id, dialog.Result.Id, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0)
+            {
+                all[idx] = dialog.Result;
+            }
+            else
+            {
+                all.Add(dialog.Result);
+            }
+
+            TelegramGroupRuleStore.SaveAll(all);
+            RefreshThreads(projectPath);
         }
 
         private void OpenManageWorkspace(string projectPath)
@@ -542,6 +619,9 @@ namespace GitDeployPro.Pages
         public Visibility UnreadVisibility { get; private set; } = Visibility.Collapsed;
         public string WorkspaceBadge { get; private set; } = "";
         public Visibility WorkspaceBadgeVisibility { get; private set; } = Visibility.Collapsed;
+        public string GroupBadge { get; private set; } = "";
+        public string GroupBadgeTooltip { get; private set; } = "";
+        public Visibility GroupBadgeVisibility { get; private set; } = Visibility.Collapsed;
         public string Initial { get; private set; } = "?";
         public System.Windows.Media.Brush AvatarBrush { get; private set; } = System.Windows.Media.Brushes.Gray;
 
@@ -560,6 +640,26 @@ namespace GitDeployPro.Pages
             var workspace = CursorWorkspaceRoots.GetRoots(summary.ProjectPath);
             WorkspaceBadge = CursorWorkspaceRoots.FormatBadge(workspace);
             WorkspaceBadgeVisibility = workspace.HasMultiRoot ? Visibility.Visible : Visibility.Collapsed;
+
+            var linkedGroups = TelegramGroupRuleStore.FindByProjectPath(summary.ProjectPath)
+                .Where(r => r.Enabled && r.RoleMode == TelegramGroupRoleMode.CodingProject)
+                .ToList();
+            if (linkedGroups.Count > 0)
+            {
+                GroupBadge = linkedGroups.Count == 1 ? "Group" : $"{linkedGroups.Count} Groups";
+                GroupBadgeTooltip = string.Join(
+                    Environment.NewLine,
+                    linkedGroups.Select(g => g.MessageThreadId is > 0
+                        ? $"{g.Title} ({g.ChatId} #{g.MessageThreadId.Value})"
+                        : $"{g.Title} ({g.ChatId})"));
+                GroupBadgeVisibility = Visibility.Visible;
+            }
+            else
+            {
+                GroupBadge = string.Empty;
+                GroupBadgeTooltip = string.Empty;
+                GroupBadgeVisibility = Visibility.Collapsed;
+            }
 
             OnPropertyChanged(string.Empty);
         }

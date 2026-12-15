@@ -10,7 +10,7 @@ namespace GitDeployPro.Services.Telegram
 
         string DisplayName { get; }
 
-        void EnqueueUserTurn(string projectPath, string text, string? photoPath);
+        void EnqueueUserTurn(string projectPath, string text, string? photoPath, TelegramReplyTarget? replyTarget = null);
 
         void PrewarmForProject(string projectPath);
 

@@ -409,6 +409,7 @@ namespace GitDeployPro.Controls
         {
             _isEditorOpen = false;
             EditorKeyboardScope.DisarmMonaco(EditorWebView);
+            EditorKeyboardScope.DisarmTextBox(EditorFallbackTextBox);
             RestoreEditorPanelToDock();
             RemoteBrowserPanel.Visibility = Visibility.Visible;
             RemoteEditorPanel.Visibility = Visibility.Collapsed;
@@ -663,6 +664,13 @@ namespace GitDeployPro.Controls
                 if (string.Equals(message?.Type, "refreshFromRemote", StringComparison.OrdinalIgnoreCase))
                 {
                     _ = RefreshActiveEditorFromRemoteAsync();
+                    return;
+                }
+
+                if (string.Equals(message?.Type, "editorFocused", StringComparison.OrdinalIgnoreCase))
+                {
+                    EditorKeyboardScope.ClearTerminalInputOwners();
+                    EditorKeyboardScope.ArmMonaco(EditorWebView);
                     return;
                 }
 

@@ -38,6 +38,48 @@ namespace GitDeployPro.Services.Telegram
             return folder;
         }
 
+        public static string RuleMediaFolder(string ruleId)
+        {
+            var safe = SanitizeRuleKey(ruleId);
+            var folder = Path.Combine(RootFolder, "rules", safe, "media");
+            Directory.CreateDirectory(folder);
+            return folder;
+        }
+
+        public static string RuleWorkspaceFolder(string ruleId)
+        {
+            var safe = SanitizeRuleKey(ruleId);
+            var folder = Path.Combine(RootFolder, "rules", safe, "workspace");
+            Directory.CreateDirectory(folder);
+            return folder;
+        }
+
+        public static string RuleStateFile(string ruleId)
+        {
+            var safe = SanitizeRuleKey(ruleId);
+            var folder = Path.Combine(RootFolder, "rules", safe);
+            Directory.CreateDirectory(folder);
+            return Path.Combine(folder, "state.json");
+        }
+
+        private static string SanitizeRuleKey(string? ruleId)
+        {
+            var raw = (ruleId ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                return "default";
+            }
+
+            var sb = new StringBuilder(raw.Length);
+            foreach (var ch in raw)
+            {
+                sb.Append(char.IsLetterOrDigit(ch) || ch == '-' || ch == '_' ? ch : '_');
+            }
+
+            var cleaned = sb.ToString();
+            return cleaned.Length > 48 ? cleaned[..48] : cleaned;
+        }
+
         public static string ThreadFile(string projectPath)
             => Path.Combine(ThreadsFolder, ToProjectKey(projectPath) + ".json");
 

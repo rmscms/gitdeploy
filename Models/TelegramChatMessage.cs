@@ -109,6 +109,13 @@ namespace GitDeployPro.Models
         public long UpdateId { get; init; }
         public long MessageId { get; init; }
         public long ChatId { get; init; }
+        public string ChatType { get; init; } = "";
+        public long? MessageThreadId { get; init; }
+        public string MediaGroupId { get; init; } = "";
+        public long? ReplyToMessageId { get; init; }
+        public long? ReplyToUserId { get; init; }
+        public bool ReplyToUserIsBot { get; init; }
+        public string ReplyToUsername { get; init; } = "";
         public long UserId { get; init; }
         public string UserName { get; init; } = "";
         public string Text { get; init; } = "";
@@ -120,6 +127,14 @@ namespace GitDeployPro.Models
         public bool IsCallback { get; init; }
         public string CallbackQueryId { get; init; } = "";
         public string CallbackData { get; init; } = "";
+
+        public bool IsGroupChat =>
+            string.Equals(ChatType, "group", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(ChatType, "supergroup", StringComparison.OrdinalIgnoreCase);
+
+        public bool IsPrivateChat =>
+            string.IsNullOrWhiteSpace(ChatType)
+            || string.Equals(ChatType, "private", StringComparison.OrdinalIgnoreCase);
     }
 
     public sealed class TelegramMessageEventArgs : EventArgs

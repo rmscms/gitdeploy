@@ -49,6 +49,13 @@ namespace GitDeployPro.Services.Telegram
         private readonly TelegramChatStore _store;
         private readonly TelegramBotClient _client;
         private readonly ConfigurationService _config = new();
+        private static readonly AsyncLocal<GroupRoutingScope?> ScopedGroupContext = new();
+
+        private sealed record GroupRoutingScope(
+            string ProjectPath,
+            long? MessageThreadId,
+            long? ReplyToMessageId,
+            bool AllowCodingCommands);
 
         public TelegramRouter(TelegramChatStore store, TelegramBotClient client)
         {
@@ -67,7 +74,31 @@ namespace GitDeployPro.Services.Telegram
             }
 
             var config = _config.LoadGlobalConfig();
-            if (!IsAllowed(update.UserId, config.TelegramAllowedUserIds))
+            var isGlobalAdmin = IsAllowed(update.UserId, config.TelegramAllowedUserIds);
+
+            // Admin helper command: /chatid works in any group/topic or private chat without mutating LastChatId.
+            if (!update.IsCallback && isGlobalAdmin && IsChatIdCommand(update.Text))
+            {
+                await ReplyChatIdAsync(token, update, cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            // Route configured group / topic rules BEFORE global user filter and BEFORE SetLastChatId.
+            var matchedRule = TelegramGroupRuleStore.FindMatchingRule(update.ChatId, update.MessageThreadId);
+            if (matchedRule != null)
+            {
+                await HandleGroupRuleUpdateAsync(token, update, matchedRule, isGlobalAdmin, cancellationToken)
+                    .ConfigureAwait(false);
+                return;
+            }
+
+            // Never let unconfigured group/supergroup messages leak into private coding chat or overwrite LastChatId.
+            if (update.IsGroupChat)
+            {
+                return;
+            }
+
+            if (!isGlobalAdmin)
             {
                 return;
             }
@@ -370,7 +401,512 @@ namespace GitDeployPro.Services.Telegram
 
             _store.Append(projectPath, message);
             TelegramPoller.Instance.RaiseMessage(projectPath, message);
-            AgentFacade.EnqueueUserTurn(projectPath, agentText, photoPath);
+            AgentFacade.EnqueueUserTurn(
+                projectPath,
+                agentText,
+                photoPath,
+                new TelegramReplyTarget(update.ChatId));
+        }
+
+        private static bool IsChatIdCommand(string? text)
+        {
+            var trimmed = (text ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(trimmed))
+            {
+                return false;
+            }
+
+            var firstToken = trimmed.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)[0];
+            if (string.Equals(firstToken, "/chatid", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            return firstToken.StartsWith("/chatid@", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private async Task ReplyChatIdAsync(
+            string token,
+            TelegramIncomingUpdate update,
+            CancellationToken cancellationToken)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("🆔 <b>Telegram Chat Info</b>");
+            sb.AppendLine($"• <b>Chat ID:</b> <code>{update.ChatId}</code>");
+            if (!string.IsNullOrWhiteSpace(update.ChatType))
+            {
+                sb.AppendLine($"• <b>Chat Type:</b> <code>{System.Net.WebUtility.HtmlEncode(update.ChatType)}</code>");
+            }
+
+            if (update.MessageThreadId is > 0)
+            {
+                sb.AppendLine($"• <b>Topic ID:</b> <code>{update.MessageThreadId.Value}</code>");
+            }
+
+            sb.AppendLine($"• <b>Your User ID:</b> <code>{update.UserId}</code>");
+
+            try
+            {
+                await _client.SendMessageAsync(
+                        token,
+                        update.ChatId,
+                        sb.ToString().TrimEnd(),
+                        cancellationToken,
+                        replyMarkup: null,
+                        parseMode: "HTML",
+                        replyToMessageId: update.MessageId > 0 ? update.MessageId : null,
+                        messageThreadId: update.MessageThreadId)
+                    .ConfigureAwait(false);
+            }
+            catch
+            {
+            }
+        }
+
+        private async Task HandleGroupRuleUpdateAsync(
+            string token,
+            TelegramIncomingUpdate update,
+            TelegramGroupRule rule,
+            bool isGlobalAdmin,
+            CancellationToken cancellationToken)
+        {
+            if (rule.RoleMode == TelegramGroupRoleMode.CodingProject)
+            {
+                await HandleCodingProjectGroupAsync(token, update, rule, isGlobalAdmin, cancellationToken)
+                    .ConfigureAwait(false);
+                return;
+            }
+
+            // OpsAgent groups never process admin inline callbacks.
+            if (update.IsCallback)
+            {
+                return;
+            }
+
+            if (!TelegramGroupRuleStore.IsUserAllowed(rule, update.UserId))
+            {
+                return;
+            }
+
+            var rawText = (update.Text ?? string.Empty).Trim();
+            var caption = (update.Caption ?? string.Empty).Trim();
+            var body = string.IsNullOrWhiteSpace(rawText) ? caption : rawText;
+
+            // Ops groups never accept system/admin slash commands (/deploy, /term, /project, /wipe, ...).
+            if (rawText.StartsWith('/'))
+            {
+                return;
+            }
+
+            var hasPhoto = !string.IsNullOrWhiteSpace(update.PhotoFileId);
+            var hasDocument = !string.IsNullOrWhiteSpace(update.DocumentFileId);
+            if (string.IsNullOrWhiteSpace(body) && !hasPhoto && !hasDocument)
+            {
+                return;
+            }
+
+            if (!await MatchesRuleTriggerAsync(token, update, rule, body, hasPhoto, hasDocument, cancellationToken)
+                    .ConfigureAwait(false))
+            {
+                return;
+            }
+
+            var mediaFolder = TelegramPaths.RuleMediaFolder(rule.Id);
+            var photoPath = string.Empty;
+            var attachmentPath = string.Empty;
+            var attachmentName = string.Empty;
+
+            if (hasPhoto)
+            {
+                var dest = Path.Combine(mediaFolder, $"{update.MessageId}.jpg");
+                try
+                {
+                    photoPath = await _client.DownloadFileAsync(token, update.PhotoFileId, dest, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch
+                {
+                    photoPath = string.Empty;
+                }
+            }
+
+            if (hasDocument)
+            {
+                var fileName = string.IsNullOrWhiteSpace(update.DocumentFileName)
+                    ? $"document-{update.MessageId}.bin"
+                    : update.DocumentFileName.Trim();
+                var safeName = SanitizeFileName(fileName);
+                var dest = Path.Combine(mediaFolder, $"{update.MessageId}-{safeName}");
+                try
+                {
+                    attachmentPath = await _client.DownloadFileAsync(token, update.DocumentFileId, dest, cancellationToken)
+                        .ConfigureAwait(false);
+                    attachmentName = Path.GetFileName(attachmentPath);
+                    if (IsAllowedImageDocument(fileName, update.DocumentMimeType) && string.IsNullOrWhiteSpace(photoPath))
+                    {
+                        photoPath = attachmentPath;
+                    }
+                }
+                catch
+                {
+                    attachmentPath = string.Empty;
+                    attachmentName = string.Empty;
+                }
+            }
+
+            if (string.IsNullOrWhiteSpace(body)
+                && string.IsNullOrWhiteSpace(photoPath)
+                && string.IsNullOrWhiteSpace(attachmentPath))
+            {
+                return;
+            }
+
+            TelegramGroupOpsRunner.Instance.Enqueue(
+                rule,
+                token,
+                update,
+                body,
+                photoPath,
+                attachmentPath,
+                attachmentName);
+        }
+
+        private async Task HandleCodingProjectGroupAsync(
+            string token,
+            TelegramIncomingUpdate update,
+            TelegramGroupRule rule,
+            bool isGlobalAdmin,
+            CancellationToken cancellationToken)
+        {
+            if (!TelegramGroupRuleStore.IsUserAllowed(rule, update.UserId))
+            {
+                return;
+            }
+
+            var projectPath = (rule.ProjectPath ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(projectPath) || !Directory.Exists(projectPath))
+            {
+                return;
+            }
+
+            var canUseCodingCommands = rule.AllowCodingCommands && isGlobalAdmin;
+            var threadId = update.MessageThreadId is > 0 ? update.MessageThreadId : rule.MessageThreadId;
+            var replyToId = rule.ReplyToTriggerMessage && update.MessageId > 0 ? update.MessageId : (long?)null;
+
+            var previousScope = ScopedGroupContext.Value;
+            ScopedGroupContext.Value = new GroupRoutingScope(
+                projectPath,
+                threadId,
+                replyToId,
+                canUseCodingCommands);
+            try
+            {
+                if (update.IsCallback)
+                {
+                    if (!canUseCodingCommands)
+                    {
+                        return;
+                    }
+
+                    // Keep pinned group locked to its project (block global project switcher callbacks).
+                    var data = update.CallbackData ?? string.Empty;
+                    if (data.StartsWith(CallbackProjectPrefix, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(data, CallbackMenuProjects, StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(data, CallbackMenuProjectsSearch, StringComparison.OrdinalIgnoreCase)
+                        || data.StartsWith(CallbackMenuProjectsPagePrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        await _client.AnswerCallbackQueryAsync(token, update.CallbackQueryId, "Pinned project group.", cancellationToken)
+                            .ConfigureAwait(false);
+                        return;
+                    }
+
+                    await HandleCallbackAsync(token, update, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
+                var text = (update.Text ?? string.Empty).Trim();
+                if (canUseCodingCommands)
+                {
+                    if (IsTerminalCommand(text))
+                    {
+                        await ReplyTerminalFavoritesAsync(token, update, cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (TelegramSshSessionHub.IsArmed(update.ChatId) && IsTerminalCloseCommand(text))
+                    {
+                        await CloseTerminalAsync(token, update, cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (TelegramSshSessionHub.IsArmed(update.ChatId) && IsLeaveTerminalCommand(text))
+                    {
+                        await LeaveTerminalModeAsync(update.ChatId).ConfigureAwait(false);
+                    }
+
+                    if (IsHelpCommand(text) || IsStartCommand(text))
+                    {
+                        await ReplyHomeAsync(token, update, cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (IsStatusCommand(text))
+                    {
+                        await ReplyStatusAsync(token, update, cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (IsPlansCommand(text))
+                    {
+                        await ReplyPlansAsync(token, update, cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (IsPlanModeCommand(text))
+                    {
+                        await ReplySetCursorModeAsync(token, update, "plan", cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (IsAgentModeCommand(text))
+                    {
+                        await ReplySetCursorModeAsync(token, update, "agent", cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (IsDeployCommand(text))
+                    {
+                        await ReplyDeployAsync(token, update, cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (IsPreviewCommand(text))
+                    {
+                        await ReplyPreviewAsync(token, update, cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (IsEngineCommand(text))
+                    {
+                        await ReplyEngineMenuAsync(token, update, cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (IsClearLocalCommand(text))
+                    {
+                        await ReplyClearLocalAsync(token, update, cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (IsRestartAgentCommand(text))
+                    {
+                        await ReplyRestartAgentAskAsync(token, update, cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (IsStopAgentCommand(text))
+                    {
+                        await ReplyStopAgentAsync(token, update, cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (IsModelCommand(text) || text.StartsWith("/model", StringComparison.OrdinalIgnoreCase))
+                    {
+                        await ReplyModelMenuOrSetAsync(token, update, text, cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (text.StartsWith('/'))
+                    {
+                        return;
+                    }
+                }
+                else if (text.StartsWith('/'))
+                {
+                    return;
+                }
+
+                var body = string.IsNullOrWhiteSpace(text) ? (update.Caption ?? string.Empty).Trim() : text;
+                var hasPhoto = !string.IsNullOrWhiteSpace(update.PhotoFileId);
+                var hasDocument = !string.IsNullOrWhiteSpace(update.DocumentFileId);
+                if (string.IsNullOrWhiteSpace(body) && !hasPhoto && !hasDocument)
+                {
+                    return;
+                }
+
+                if (canUseCodingCommands && TelegramSshSessionHub.IsArmed(update.ChatId))
+                {
+                    if (!TelegramSshSessionHub.IsOpen(update.ChatId))
+                    {
+                        await ReplyTerminalOfflineAsync(token, update, cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    if (hasPhoto || hasDocument)
+                    {
+                        await SendBotAsync(
+                            token,
+                            update.ChatId,
+                            TelegramMarkup.Html(Loc.T("telegram.termBusyMedia")),
+                            TerminalInlineKeyboard(update.ChatId),
+                            cancellationToken,
+                            projectPath).ConfigureAwait(false);
+                        return;
+                    }
+
+                    await RunTerminalCommandAsync(token, update, body, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
+                if (!await MatchesRuleTriggerAsync(token, update, rule, body, hasPhoto, hasDocument, cancellationToken)
+                        .ConfigureAwait(false))
+                {
+                    return;
+                }
+
+                var mediaFolder = TelegramPaths.MediaFolder(projectPath);
+                var photoPath = string.Empty;
+                var attachmentPath = string.Empty;
+                var attachmentName = string.Empty;
+                var agentText = body;
+
+                if (hasPhoto)
+                {
+                    var dest = Path.Combine(mediaFolder, $"{update.MessageId}.jpg");
+                    try
+                    {
+                        photoPath = await _client.DownloadFileAsync(token, update.PhotoFileId, dest, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        photoPath = string.Empty;
+                    }
+                }
+
+                if (hasDocument)
+                {
+                    var fileName = string.IsNullOrWhiteSpace(update.DocumentFileName)
+                        ? $"document-{update.MessageId}.bin"
+                        : update.DocumentFileName.Trim();
+                    var safeName = SanitizeFileName(fileName);
+                    var dest = Path.Combine(mediaFolder, $"{update.MessageId}-{safeName}");
+                    try
+                    {
+                        attachmentPath = await _client.DownloadFileAsync(token, update.DocumentFileId, dest, cancellationToken)
+                            .ConfigureAwait(false);
+                        attachmentName = Path.GetFileName(attachmentPath);
+                        if (IsAllowedImageDocument(fileName, update.DocumentMimeType))
+                        {
+                            photoPath = attachmentPath;
+                        }
+                        else if (IsAllowedTextDocument(attachmentName, update.DocumentMimeType))
+                        {
+                            agentText = BuildAgentTextWithDocument(body, attachmentPath, attachmentName);
+                        }
+                        else
+                        {
+                            agentText = BuildAgentTextWithBinaryDocument(body, attachmentPath, attachmentName);
+                        }
+                    }
+                    catch
+                    {
+                        attachmentPath = string.Empty;
+                        attachmentName = string.Empty;
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(agentText) && string.IsNullOrWhiteSpace(photoPath))
+                {
+                    return;
+                }
+
+                var message = new TelegramChatMessage
+                {
+                    Direction = TelegramMessageDirection.Incoming,
+                    Status = TelegramMessageStatus.Received,
+                    Text = body,
+                    PhotoPath = photoPath,
+                    AttachmentPath = attachmentPath,
+                    AttachmentName = attachmentName,
+                    TelegramFileId = !string.IsNullOrWhiteSpace(update.PhotoFileId)
+                        ? update.PhotoFileId
+                        : (update.DocumentFileId ?? string.Empty),
+                    TelegramMessageId = update.MessageId,
+                    ChatId = update.ChatId,
+                    UserId = update.UserId,
+                    SenderName = update.UserName ?? string.Empty,
+                    Utc = DateTime.UtcNow
+                };
+
+                _store.Append(projectPath, message);
+                TelegramPoller.Instance.RaiseMessage(projectPath, message);
+
+                var replyTarget = new TelegramReplyTarget(
+                    update.ChatId,
+                    replyToId,
+                    threadId,
+                    SuppressDeployKeyboard: !canUseCodingCommands,
+                    IsGroupChat: true);
+
+                var ov = (rule.EngineOverride ?? string.Empty).Trim();
+                if (string.Equals(ov, "cursor", StringComparison.OrdinalIgnoreCase))
+                {
+                    AgentFacade.EnqueueUserTurnForEngine(AgentEngineKind.Cursor, projectPath, agentText, photoPath, replyTarget);
+                }
+                else if (string.Equals(ov, "claude", StringComparison.OrdinalIgnoreCase))
+                {
+                    AgentFacade.EnqueueUserTurnForEngine(AgentEngineKind.Claude, projectPath, agentText, photoPath, replyTarget);
+                }
+                else
+                {
+                    AgentFacade.EnqueueUserTurn(projectPath, agentText, photoPath, replyTarget);
+                }
+            }
+            finally
+            {
+                ScopedGroupContext.Value = previousScope;
+            }
+        }
+
+        private async Task<bool> MatchesRuleTriggerAsync(
+            string token,
+            TelegramIncomingUpdate update,
+            TelegramGroupRule rule,
+            string body,
+            bool hasPhoto,
+            bool hasDocument,
+            CancellationToken cancellationToken)
+        {
+            switch (rule.TriggerMode)
+            {
+                case TelegramGroupTriggerMode.PhotoOrDocumentOnly:
+                    return hasPhoto || hasDocument;
+
+                case TelegramGroupTriggerMode.MentionOrReplyOnly:
+                    var botUsername = await _client.GetBotUsernameAsync(token, cancellationToken).ConfigureAwait(false);
+                    if (update.ReplyToUserIsBot)
+                    {
+                        if (string.IsNullOrWhiteSpace(botUsername)
+                            || string.Equals(update.ReplyToUsername, botUsername, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return true;
+                        }
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(botUsername)
+                        && !string.IsNullOrWhiteSpace(body)
+                        && body.Contains("@" + botUsername, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+
+                    return false;
+
+                case TelegramGroupTriggerMode.AllMessages:
+                default:
+                    return true;
+            }
         }
 
         private static bool IsAllowedTextDocument(string fileName, string? mimeType)
@@ -1974,9 +2510,17 @@ namespace GitDeployPro.Services.Telegram
             CancellationToken cancellationToken,
             string? projectPath = null)
         {
-            var trackPath = string.IsNullOrWhiteSpace(projectPath)
-                ? _store.GetActiveProjectPath()
-                : projectPath;
+            var scope = ScopedGroupContext.Value;
+            var trackPath = !string.IsNullOrWhiteSpace(projectPath)
+                ? projectPath
+                : (!string.IsNullOrWhiteSpace(scope?.ProjectPath)
+                    ? scope.ProjectPath
+                    : _store.GetActiveProjectPath());
+
+            var effectiveMarkup = markup
+                ?? (scope != null && !scope.AllowCodingCommands
+                    ? null
+                    : TelegramDeployCoordinator.BuildReplyKeyboard(trackPath));
 
             // Queue outbound so slow/failed sends never stall the poll loop or sibling handlers.
             TelegramOutboundQueue.Instance.EnqueueText(
@@ -1984,8 +2528,10 @@ namespace GitDeployPro.Services.Telegram
                 chatId,
                 trackPath ?? string.Empty,
                 html ?? string.Empty,
-                markup ?? TelegramDeployCoordinator.BuildReplyKeyboard(trackPath),
-                "HTML");
+                effectiveMarkup,
+                "HTML",
+                replyToMessageId: scope?.ReplyToMessageId,
+                messageThreadId: scope?.MessageThreadId);
 
             await Task.CompletedTask.ConfigureAwait(false);
         }
@@ -2103,6 +2649,12 @@ namespace GitDeployPro.Services.Telegram
 
         private string ResolveInboundProjectPath(ConfigurationService.GlobalConfig config)
         {
+            var scoped = ScopedGroupContext.Value?.ProjectPath;
+            if (!string.IsNullOrWhiteSpace(scoped) && !TelegramPaths.IsUnassigned(scoped))
+            {
+                return scoped;
+            }
+
             var active = _store.GetActiveProjectPath();
             if (!TelegramPaths.IsUnassigned(active))
             {

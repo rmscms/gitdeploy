@@ -119,6 +119,18 @@
                                                        FontWeight="SemiBold"
                                                        Foreground="{StaticResource Status.Info}" />
                                         </Border>
+                                        <Border Background="{StaticResource Accent.Soft}"
+                                                CornerRadius="6"
+                                                Padding="5,1"
+                                                Margin="0,0,6,0"
+                                                VerticalAlignment="Center"
+                                                ToolTip="{Binding GroupBadgeTooltip}"
+                                                Visibility="{Binding GroupBadgeVisibility}">
+                                            <TextBlock Text="{Binding GroupBadge}"
+                                                       FontSize="9"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{StaticResource Accent.Primary}" />
+                                        </Border>
                                         <TextBlock Text="{Binding LastPreview}"
                                                    FontSize="11"
                                                    Foreground="{StaticResource Text.Muted}"

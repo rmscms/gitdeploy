@@ -22,6 +22,39 @@ namespace GitDeployPro.Services.Telegram
             Timeout = Timeout.InfiniteTimeSpan
         };
 
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _botUsernameCache =
+            new(StringComparer.Ordinal);
+
+        public async Task<string> GetBotUsernameAsync(string token, CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(token))
+            {
+                return string.Empty;
+            }
+
+            var trimmed = token.Trim();
+            if (_botUsernameCache.TryGetValue(trimmed, out var cached))
+            {
+                return cached;
+            }
+
+            try
+            {
+                var me = await GetMeAsync(trimmed, cancellationToken).ConfigureAwait(false);
+                var username = me.Ok ? (me.Result?["username"]?.ToString() ?? string.Empty).Trim() : string.Empty;
+                if (!string.IsNullOrWhiteSpace(username))
+                {
+                    _botUsernameCache[trimmed] = username;
+                }
+
+                return username;
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
+
         public async Task<TelegramApiResult> GetMeAsync(string token, CancellationToken cancellationToken)
         {
             return await CallAsync(token, "getMe", null, cancellationToken, TimeSpan.FromSeconds(20))
@@ -68,7 +101,9 @@ namespace GitDeployPro.Services.Telegram
             string text,
             CancellationToken cancellationToken,
             JToken? replyMarkup = null,
-            string? parseMode = null)
+            string? parseMode = null,
+            long? replyToMessageId = null,
+            long? messageThreadId = null)
         {
             var payload = new JObject
             {
@@ -83,6 +118,17 @@ namespace GitDeployPro.Services.Telegram
             if (replyMarkup != null)
             {
                 payload["reply_markup"] = replyMarkup;
+            }
+
+            if (replyToMessageId is > 0)
+            {
+                payload["reply_to_message_id"] = replyToMessageId.Value;
+                payload["allow_sending_without_reply"] = true;
+            }
+
+            if (messageThreadId is > 0)
+            {
+                payload["message_thread_id"] = messageThreadId.Value;
             }
 
             var api = await CallAsync(token, "sendMessage", payload, cancellationToken, DefaultRequestTimeout)
@@ -117,6 +163,51 @@ namespace GitDeployPro.Services.Telegram
             return api.Ok;
         }
 
+        /// <summary>
+        /// Sets or clears (when <paramref name="emoji"/> is empty) a reaction emoji on a message.
+        /// Best-effort: returns false if the group disallows reactions.
+        /// </summary>
+        public async Task<bool> SetMessageReactionAsync(
+            string token,
+            long chatId,
+            long messageId,
+            string? emoji,
+            CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(token) || chatId == 0 || messageId <= 0)
+            {
+                return false;
+            }
+
+            try
+            {
+                var reactions = new JArray();
+                if (!string.IsNullOrWhiteSpace(emoji))
+                {
+                    reactions.Add(new JObject
+                    {
+                        ["type"] = "emoji",
+                        ["emoji"] = emoji.Trim()
+                    });
+                }
+
+                var payload = new JObject
+                {
+                    ["chat_id"] = chatId,
+                    ["message_id"] = messageId,
+                    ["reaction"] = reactions
+                };
+
+                var api = await CallAsync(token, "setMessageReaction", payload, cancellationToken, TimeSpan.FromSeconds(10))
+                    .ConfigureAwait(false);
+                return api.Ok;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         public async Task AnswerCallbackQueryAsync(
             string token,
             string callbackQueryId,
@@ -146,7 +237,9 @@ namespace GitDeployPro.Services.Telegram
             long chatId,
             string photoPath,
             string? caption,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            long? replyToMessageId = null,
+            long? messageThreadId = null)
         {
             if (string.IsNullOrWhiteSpace(photoPath) || !File.Exists(photoPath))
             {
@@ -158,6 +251,17 @@ namespace GitDeployPro.Services.Telegram
             if (!string.IsNullOrWhiteSpace(caption))
             {
                 form.Add(new StringContent(caption), "caption");
+            }
+
+            if (replyToMessageId is > 0)
+            {
+                form.Add(new StringContent(replyToMessageId.Value.ToString()), "reply_to_message_id");
+                form.Add(new StringContent("true"), "allow_sending_without_reply");
+            }
+
+            if (messageThreadId is > 0)
+            {
+                form.Add(new StringContent(messageThreadId.Value.ToString()), "message_thread_id");
             }
 
             await using var stream = File.OpenRead(photoPath);
@@ -187,7 +291,9 @@ namespace GitDeployPro.Services.Telegram
             string? caption,
             CancellationToken cancellationToken,
             JToken? replyMarkup = null,
-            string? uploadFileName = null)
+            string? uploadFileName = null,
+            long? replyToMessageId = null,
+            long? messageThreadId = null)
         {
             if (string.IsNullOrWhiteSpace(documentPath) || !File.Exists(documentPath))
             {
@@ -214,6 +320,17 @@ namespace GitDeployPro.Services.Telegram
             if (replyMarkup != null)
             {
                 form.Add(new StringContent(replyMarkup.ToString(Newtonsoft.Json.Formatting.None)), "reply_markup");
+            }
+
+            if (replyToMessageId is > 0)
+            {
+                form.Add(new StringContent(replyToMessageId.Value.ToString()), "reply_to_message_id");
+                form.Add(new StringContent("true"), "allow_sending_without_reply");
+            }
+
+            if (messageThreadId is > 0)
+            {
+                form.Add(new StringContent(messageThreadId.Value.ToString()), "message_thread_id");
             }
 
             await using var stream = File.OpenRead(documentPath);
@@ -336,6 +453,8 @@ namespace GitDeployPro.Services.Telegram
                     UpdateId = update.Value<long?>("update_id") ?? 0,
                     MessageId = message?.Value<long?>("message_id") ?? 0,
                     ChatId = chat?.Value<long?>("id") ?? 0,
+                    ChatType = chat?.Value<string>("type") ?? string.Empty,
+                    MessageThreadId = message?.Value<long?>("message_thread_id"),
                     UserId = from?.Value<long?>("id") ?? 0,
                     UserName = userName,
                     IsCallback = true,
@@ -356,6 +475,8 @@ namespace GitDeployPro.Services.Telegram
 
             var msgFrom = body["from"] as JObject;
             var msgChat = body["chat"] as JObject;
+            var replyTo = body["reply_to_message"] as JObject;
+            var replyFrom = replyTo?["from"] as JObject;
             var photoId = PickLargestPhotoId(body["photo"] as JArray);
             var text = body.Value<string>("text") ?? string.Empty;
             var caption = body.Value<string>("caption") ?? string.Empty;
@@ -373,6 +494,13 @@ namespace GitDeployPro.Services.Telegram
                 UpdateId = update.Value<long?>("update_id") ?? 0,
                 MessageId = body.Value<long?>("message_id") ?? 0,
                 ChatId = msgChat?.Value<long?>("id") ?? 0,
+                ChatType = msgChat?.Value<string>("type") ?? string.Empty,
+                MessageThreadId = body.Value<long?>("message_thread_id"),
+                MediaGroupId = body.Value<string>("media_group_id") ?? string.Empty,
+                ReplyToMessageId = replyTo?.Value<long?>("message_id"),
+                ReplyToUserId = replyFrom?.Value<long?>("id"),
+                ReplyToUserIsBot = replyFrom?.Value<bool?>("is_bot") == true,
+                ReplyToUsername = replyFrom?.Value<string>("username") ?? string.Empty,
                 UserId = msgFrom?.Value<long?>("id") ?? 0,
                 UserName = name,
                 Text = text,

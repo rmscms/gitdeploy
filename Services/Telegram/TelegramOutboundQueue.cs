@@ -34,7 +34,9 @@ namespace GitDeployPro.Services.Telegram
             string projectPath,
             string text,
             JToken? replyMarkup = null,
-            string? parseMode = null)
+            string? parseMode = null,
+            long? replyToMessageId = null,
+            long? messageThreadId = null)
         {
             if (Volatile.Read(ref _disposed) != 0
                 || string.IsNullOrWhiteSpace(token)
@@ -55,7 +57,9 @@ namespace GitDeployPro.Services.Telegram
                 ResetHint: null,
                 DocumentPath: null,
                 DocumentCaption: null,
-                UploadFileName: null));
+                UploadFileName: null,
+                ReplyToMessageId: replyToMessageId,
+                MessageThreadId: messageThreadId));
             _signal.Release();
         }
 
@@ -66,7 +70,9 @@ namespace GitDeployPro.Services.Telegram
             string documentPath,
             string? caption,
             JToken? replyMarkup = null,
-            string? uploadFileName = null)
+            string? uploadFileName = null,
+            long? replyToMessageId = null,
+            long? messageThreadId = null)
         {
             if (Volatile.Read(ref _disposed) != 0
                 || string.IsNullOrWhiteSpace(token)
@@ -88,7 +94,9 @@ namespace GitDeployPro.Services.Telegram
                 ResetHint: null,
                 DocumentPath: documentPath,
                 DocumentCaption: caption,
-                UploadFileName: uploadFileName));
+                UploadFileName: uploadFileName,
+                ReplyToMessageId: replyToMessageId,
+                MessageThreadId: messageThreadId));
             _signal.Release();
         }
 
@@ -116,7 +124,9 @@ namespace GitDeployPro.Services.Telegram
                 ResetHint: hintText,
                 DocumentPath: null,
                 DocumentCaption: null,
-                UploadFileName: null));
+                UploadFileName: null,
+                ReplyToMessageId: null,
+                MessageThreadId: null));
             _signal.Release();
         }
 
@@ -208,7 +218,9 @@ namespace GitDeployPro.Services.Telegram
                                         job.DocumentCaption,
                                         docCts.Token,
                                         job.ReplyMarkup,
-                                        uploadName)
+                                        uploadName,
+                                        job.ReplyToMessageId,
+                                        job.MessageThreadId)
                                     .ConfigureAwait(false);
                                 if (messageId > 0 && !string.IsNullOrWhiteSpace(job.ProjectPath))
                                 {
@@ -247,7 +259,9 @@ namespace GitDeployPro.Services.Telegram
                                         text,
                                         sendCts.Token,
                                         job.ReplyMarkup,
-                                        parseMode)
+                                        parseMode,
+                                        job.ReplyToMessageId,
+                                        job.MessageThreadId)
                                     .ConfigureAwait(false);
 
                                 if (messageId > 0 && !string.IsNullOrWhiteSpace(job.ProjectPath))
@@ -299,6 +313,8 @@ namespace GitDeployPro.Services.Telegram
             string? ResetHint,
             string? DocumentPath,
             string? DocumentCaption,
-            string? UploadFileName);
+            string? UploadFileName,
+            long? ReplyToMessageId,
+            long? MessageThreadId);
     }
 }

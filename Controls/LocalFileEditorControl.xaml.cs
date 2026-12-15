@@ -348,6 +348,7 @@ namespace GitDeployPro.Controls
             StatusText.Text = "Closed.";
             Visibility = Visibility.Collapsed;
             EditorKeyboardScope.DisarmMonaco(EditorWebView);
+            EditorKeyboardScope.DisarmAvalon(CodeEditor);
             RestoreHome();
             EditorModeChanged?.Invoke(this, new LocalEditorModeChangedEventArgs(false, string.Empty));
             return true;
@@ -598,6 +599,13 @@ namespace GitDeployPro.Controls
                 if (message?.Type == "ready")
                 {
                     _monacoReady = true;
+                    return;
+                }
+
+                if (string.Equals(message?.Type, "editorFocused", StringComparison.OrdinalIgnoreCase))
+                {
+                    EditorKeyboardScope.ClearTerminalInputOwners();
+                    EditorKeyboardScope.ArmMonaco(EditorWebView);
                     return;
                 }
 

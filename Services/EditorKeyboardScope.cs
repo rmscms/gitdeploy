@@ -42,7 +42,26 @@ namespace GitDeployPro.Services
             }
         }
 
-        public static bool IsTerminalInputActive => TerminalInputOwners.Count > 0;
+        public static void ClearTerminalInputOwners()
+        {
+            TerminalInputOwners.Clear();
+        }
+
+        public static bool IsTerminalInputActive
+        {
+            get
+            {
+                if (TerminalInputOwners.Count == 0)
+                {
+                    return false;
+                }
+
+                // Prune any terminal that is no longer visible (e.g. unloaded/switched tab)
+                // so a hidden terminal can never permanently hijack editor arrow keys.
+                TerminalInputOwners.RemoveWhere(owner => owner is UIElement el && !el.IsVisible);
+                return TerminalInputOwners.Count > 0;
+            }
+        }
 
         public static void ArmMonaco(WebView2? view)
         {
@@ -51,6 +70,7 @@ namespace GitDeployPro.Services
                 return;
             }
 
+            ClearTerminalInputOwners();
             Remove(t => t.WebView == view);
             Targets.Add(new Target { WebView = view, Kind = TargetKind.Monaco });
         }
@@ -62,6 +82,7 @@ namespace GitDeployPro.Services
                 return;
             }
 
+            ClearTerminalInputOwners();
             Remove(t => t.Avalon == editor);
             Targets.Add(new Target { Avalon = editor, Kind = TargetKind.Avalon });
         }
@@ -73,6 +94,7 @@ namespace GitDeployPro.Services
                 return;
             }
 
+            ClearTerminalInputOwners();
             Remove(t => t.Box == box);
             Targets.Add(new Target { Box = box, Kind = TargetKind.TextBox });
         }
@@ -87,6 +109,22 @@ namespace GitDeployPro.Services
             if (view != null)
             {
                 Remove(t => t.WebView == view);
+            }
+        }
+
+        public static void DisarmAvalon(TextEditor? editor)
+        {
+            if (editor != null)
+            {
+                Remove(t => t.Avalon == editor);
+            }
+        }
+
+        public static void DisarmTextBox(System.Windows.Controls.TextBox? box)
+        {
+            if (box != null)
+            {
+                Remove(t => t.Box == box);
             }
         }
 
@@ -136,14 +174,10 @@ namespace GitDeployPro.Services
                 return false;
             }
 
-            // Monaco already focused — let WebView2 handle natively (don't re-focus / re-inject).
-            if (target.Kind == TargetKind.Monaco
-                && target.WebView != null
-                && target.WebView.IsKeyboardFocusWithin)
-            {
-                return false;
-            }
-
+            // Note: For Monaco (WebView2), if WPF PreviewKeyDown received a navigation key,
+            // Chromium did NOT handle it natively (otherwise Win32 sends it straight to the
+            // Chromium child HWND and WPF never sees it). Route it directly to Monaco so
+            // WPF directional navigation cannot swallow or bounce the arrow key out of the editor.
             e.Handled = true;
             var mods = Keyboard.Modifiers;
             switch (target.Kind)
@@ -183,12 +217,12 @@ namespace GitDeployPro.Services
                 return false;
             }
 
-            // Armed Monaco editor WebView: leave keys only when it already has focus.
+            // Armed Monaco editor WebView: NEVER leave arrow keys to WPF directional navigation.
             for (var i = 0; i < Targets.Count; i++)
             {
                 if (Targets[i].Kind == TargetKind.Monaco && ReferenceEquals(Targets[i].WebView, webView))
                 {
-                    return webView.IsKeyboardFocusWithin;
+                    return false;
                 }
             }
 

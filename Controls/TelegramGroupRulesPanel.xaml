@@ -1,0 +1,70 @@
+<UserControl x:Class="GitDeployPro.Controls.TelegramGroupRulesPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             mc:Ignorable="d"
+             d:DesignHeight="320"
+             d:DesignWidth="720">
+    <StackPanel>
+        <TextBlock Text="Route specific Telegram groups or supergroup topics to isolated Ops agents (direct reply or structured JSON webhook) or pinned coding projects without interfering with your private coding chat."
+                   Foreground="{StaticResource Text.Muted}"
+                   FontSize="11"
+                   TextWrapping="Wrap"
+                   Margin="0,0,0,6" />
+        <TextBlock Text="Tip: Make the bot Admin in the group (or disable Group Privacy in @BotFather), then send /chatid inside the group/topic as an allowed admin to copy its IDs."
+                   Foreground="{StaticResource Text.Muted}"
+                   FontSize="10"
+                   TextWrapping="Wrap"
+                   Margin="0,0,0,12" />
+
+        <WrapPanel Margin="0,0,0,10">
+            <Button x:Name="AddButton"
+                    Content="Add group rule"
+                    Height="30"
+                    MinWidth="118"
+                    Margin="0,0,8,0"
+                    Style="{StaticResource App.Button.Primary}"
+                    Click="AddButton_Click" />
+            <Button x:Name="EditButton"
+                    Content="Edit"
+                    Height="30"
+                    MinWidth="72"
+                    Margin="0,0,8,0"
+                    Style="{StaticResource App.Button.Ghost}"
+                    Click="EditButton_Click" />
+            <Button x:Name="ToggleButton"
+                    Content="Enable / Disable"
+                    Height="30"
+                    MinWidth="112"
+                    Margin="0,0,8,0"
+                    Style="{StaticResource App.Button.Ghost}"
+                    Click="ToggleButton_Click" />
+            <Button x:Name="DeleteButton"
+                    Content="Delete"
+                    Height="30"
+                    MinWidth="72"
+                    Style="{StaticResource App.Button.Ghost}"
+                    Click="DeleteButton_Click" />
+        </WrapPanel>
+
+        <ListView x:Name="RulesListView"
+                  MinHeight="130"
+                  MaxHeight="280"
+                  BorderBrush="{StaticResource Border.Subtle}"
+                  Background="{StaticResource Surface.Card}"
+                  SelectionMode="Single"
+                  MouseDoubleClick="RulesListView_MouseDoubleClick">
+            <ListView.View>
+                <GridView>
+                    <GridViewColumn Header="Status" Width="64" DisplayMemberBinding="{Binding StatusLabel}" />
+                    <GridViewColumn Header="Title" Width="150" DisplayMemberBinding="{Binding Title}" />
+                    <GridViewColumn Header="Chat / Topic" Width="145" DisplayMemberBinding="{Binding ChatLabel}" />
+                    <GridViewColumn Header="Mode" Width="135" DisplayMemberBinding="{Binding ModeLabel}" />
+                    <GridViewColumn Header="Engine" Width="76" DisplayMemberBinding="{Binding EngineLabel}" />
+                    <GridViewColumn Header="Project" Width="130" DisplayMemberBinding="{Binding ProjectLabel}" />
+                </GridView>
+            </ListView.View>
+        </ListView>
+    </StackPanel>
+</UserControl>

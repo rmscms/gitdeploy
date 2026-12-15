@@ -46,7 +46,11 @@ namespace GitDeployPro.Services.Telegram
         {
         }
 
-        public void EnqueueUserTurn(string projectPath, string text, string? photoPath)
+        public void EnqueueUserTurn(
+            string projectPath,
+            string text,
+            string? photoPath,
+            TelegramReplyTarget? replyTarget = null)
         {
             if (string.IsNullOrWhiteSpace(projectPath) || TelegramPaths.IsUnassigned(projectPath))
             {
@@ -67,13 +71,13 @@ namespace GitDeployPro.Services.Telegram
 
             var key = TelegramPaths.ToProjectKey(projectPath);
             var queue = _queues.GetOrAdd(key, _ => new ConcurrentQueue<PendingTurn>());
-            queue.Enqueue(new PendingTurn(projectPath, promptText, photoPath));
+            queue.Enqueue(new PendingTurn(projectPath, promptText, photoPath, replyTarget));
 
             if (!_workers.TryAdd(key, 0))
             {
                 var notice = Loc.T("cursor.queued", queue.Count);
                 PostStatus(projectPath, notice);
-                NotifyTelegramWorking(projectPath, notice);
+                NotifyTelegramWorking(projectPath, notice, replyTarget);
                 return;
             }
 
@@ -88,7 +92,13 @@ namespace GitDeployPro.Services.Telegram
                             using var turnCts = BeginTurnCts(key);
                             try
                             {
-                                await RunTurnAsync(turn.ProjectPath, turn.Text, turn.PhotoPath, turnCts.Token)
+                                await RunTurnAsync(
+                                        turn.ProjectPath,
+                                        turn.Text,
+                                        turn.PhotoPath,
+                                        turnCts.Token,
+                                        allowAutoModelPick: true,
+                                        replyTarget: turn.ReplyTarget)
                                     .ConfigureAwait(false);
                             }
                             catch (OperationCanceledException)
@@ -118,6 +128,49 @@ namespace GitDeployPro.Services.Telegram
                     _workers.TryRemove(key, out _);
                 }
             });
+        }
+
+        /// <summary>
+        /// Runs an isolated one-shot Cursor CLI turn for group rules without touching private-chat state or LastChatId.
+        /// </summary>
+        public async Task<AgentRunResult> RunOneShotIsolatedAsync(
+            string workspace,
+            string prompt,
+            string? modelOverride,
+            string? resumeSessionId,
+            Action<string>? onProgress,
+            Action<string>? onSessionId,
+            CancellationToken cancellationToken)
+        {
+            var config = _config.LoadGlobalConfig();
+            var agentPath = ResolveAgentExecutable(config.CursorAgentPath);
+            if (string.IsNullOrWhiteSpace(agentPath))
+            {
+                return new AgentRunResult
+                {
+                    Output = Loc.T("cursor.agentMissing"),
+                    ExitCode = -1,
+                    Source = "cli"
+                };
+            }
+
+            var model = !string.IsNullOrWhiteSpace(modelOverride)
+                ? modelOverride.Trim()
+                : (config.CursorAgentModel ?? string.Empty).Trim();
+
+            Directory.CreateDirectory(workspace);
+
+            return await RunAgentProcessAsync(
+                    agentPath,
+                    workspace,
+                    prompt,
+                    model,
+                    string.IsNullOrWhiteSpace(resumeSessionId) ? null : resumeSessionId.Trim(),
+                    mode: "agent",
+                    onProgress: onProgress,
+                    onSessionId: onSessionId,
+                    cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
         }
 
         /// <summary>
@@ -760,9 +813,13 @@ namespace GitDeployPro.Services.Telegram
             string text,
             string? photoPath,
             CancellationToken cancellationToken,
-            bool allowAutoModelPick = true)
+            bool allowAutoModelPick = true,
+            TelegramReplyTarget? replyTarget = null)
         {
-            EnsureProjectSynced(projectPath);
+            if (replyTarget is not { IsGroupChat: true } && replyTarget is not { SuppressDeployKeyboard: true })
+            {
+                EnsureProjectSynced(projectPath);
+            }
 
             var config = _config.LoadGlobalConfig();
             var agentPath = ResolveAgentExecutable(config.CursorAgentPath);
@@ -773,7 +830,7 @@ namespace GitDeployPro.Services.Telegram
             }
 
             PostStatus(projectPath, Loc.T("cursor.started"));
-            NotifyTelegramWorking(projectPath, Loc.T("cursor.started"));
+            NotifyTelegramWorking(projectPath, Loc.T("cursor.started"), replyTarget);
             if (!string.IsNullOrWhiteSpace(photoPath) && File.Exists(photoPath))
             {
                 PostStatus(projectPath, Loc.T("cursor.progress.photo"));
@@ -809,7 +866,7 @@ namespace GitDeployPro.Services.Telegram
                 run = await daemon
                     .PromptAsync(
                         prompt,
-                        line => PostProgress(projectPath, line),
+                        line => PostProgress(projectPath, line, replyTarget),
                         cancellationToken,
                         imagePath: photoPath)
                     .ConfigureAwait(false);
@@ -873,7 +930,7 @@ namespace GitDeployPro.Services.Telegram
                         config.CursorAgentModel,
                         resumeSessionId: resume ? existingSession : null,
                         mode: _store.GetCursorAgentMode(projectPath),
-                        onProgress: line => PostProgress(projectPath, line),
+                        onProgress: line => PostProgress(projectPath, line, replyTarget),
                         onSessionId: sid =>
                         {
                             if (!string.IsNullOrWhiteSpace(sid))
@@ -896,7 +953,7 @@ namespace GitDeployPro.Services.Telegram
                             config.CursorAgentModel,
                             resumeSessionId: null,
                             mode: _store.GetCursorAgentMode(projectPath),
-                            onProgress: line => PostProgress(projectPath, line),
+                            onProgress: line => PostProgress(projectPath, line, replyTarget),
                             onSessionId: sid =>
                             {
                                 if (!string.IsNullOrWhiteSpace(sid))
@@ -995,19 +1052,19 @@ namespace GitDeployPro.Services.Telegram
             {
                 AppendLocalAgentReply(projectPath, reply);
                 var buildId = TelegramPlanMdBroker.Instance.Register(projectPath, planForButtons);
-                await PublishPlanDocumentAsync(projectPath, planForButtons, cancellationToken, buildId)
+                await PublishPlanDocumentAsync(projectPath, planForButtons, cancellationToken, buildId, replyTarget)
                     .ConfigureAwait(false);
             }
             else
             {
-                await PublishAgentReplyAsync(projectPath, reply, cancellationToken, preferredPlanFilePath: null)
+                await PublishAgentReplyAsync(projectPath, reply, cancellationToken, preferredPlanFilePath: null, inlineMarkup: null, replyTarget: replyTarget)
                     .ConfigureAwait(false);
 
                 foreach (var doc in docs.Distinct(StringComparer.OrdinalIgnoreCase))
                 {
                     if (File.Exists(doc) && !CursorPlanCatalog.IsUnderPlansDir(projectPath, doc))
                     {
-                        await PublishPlanDocumentAsync(projectPath, doc, cancellationToken, null)
+                        await PublishPlanDocumentAsync(projectPath, doc, cancellationToken, null, replyTarget)
                             .ConfigureAwait(false);
                     }
                 }
@@ -1204,6 +1261,7 @@ namespace GitDeployPro.Services.Telegram
             startInfo.ArgumentList.Add("-p");
             startInfo.ArgumentList.Add("--force");
             startInfo.ArgumentList.Add("--trust");
+            startInfo.ArgumentList.Add("--disable-auto-update");
             startInfo.ArgumentList.Add("--workspace");
             startInfo.ArgumentList.Add(workspace);
 
@@ -1659,14 +1717,10 @@ namespace GitDeployPro.Services.Telegram
             foreach (var part in content.OfType<JObject>())
             {
                 var t = part["text"]?.ToString();
-                if (!string.IsNullOrWhiteSpace(t))
+                // Preserve exact spaces and newlines from streamed partial-output deltas.
+                if (!string.IsNullOrEmpty(t))
                 {
-                    if (sb.Length > 0)
-                    {
-                        sb.Append(' ');
-                    }
-
-                    sb.Append(t.Trim());
+                    sb.Append(t);
                 }
             }
 
@@ -1953,7 +2007,8 @@ namespace GitDeployPro.Services.Telegram
             string reply,
             CancellationToken cancellationToken,
             string? preferredPlanFilePath = null,
-            JToken? inlineMarkup = null)
+            JToken? inlineMarkup = null,
+            TelegramReplyTarget? replyTarget = null)
         {
             var message = new TelegramChatMessage
             {
@@ -1969,7 +2024,7 @@ namespace GitDeployPro.Services.Telegram
 
             var config = _config.LoadGlobalConfig();
             var token = EncryptionService.Decrypt(config.TelegramBotToken);
-            var chatId = _store.GetLastChatId();
+            var chatId = replyTarget is { IsValid: true } ? replyTarget.ChatId : _store.GetLastChatId();
             if (string.IsNullOrWhiteSpace(token) || chatId == 0)
             {
                 return null;
@@ -1981,10 +2036,14 @@ namespace GitDeployPro.Services.Telegram
             {
                 const int maxLen = 3500;
                 var chunks = ChunkText(reply, maxLen).ToList();
-                JToken? markup = inlineMarkup ?? TelegramDeployCoordinator.BuildReplyKeyboard(projectPath);
+                JToken? markup = inlineMarkup
+                    ?? (replyTarget is { SuppressDeployKeyboard: true }
+                        ? null
+                        : TelegramDeployCoordinator.BuildReplyKeyboard(projectPath));
 
                 // Only show Get MD / Build when THIS turn produced a real plan file.
                 if (inlineMarkup == null
+                    && replyTarget is not { SuppressDeployKeyboard: true }
                     && _store.IsCursorPlanMode(projectPath)
                     && !string.IsNullOrWhiteSpace(preferredPlanFilePath)
                     && File.Exists(preferredPlanFilePath)
@@ -2009,7 +2068,9 @@ namespace GitDeployPro.Services.Telegram
                         projectPath,
                         html,
                         isLast ? markup : null,
-                        parseMode: "HTML");
+                        parseMode: "HTML",
+                        replyToMessageId: i == 0 ? replyTarget?.ReplyToMessageId : null,
+                        messageThreadId: replyTarget?.MessageThreadId);
                 }
             }
             catch
@@ -2025,11 +2086,12 @@ namespace GitDeployPro.Services.Telegram
             string projectPath,
             string planFilePath,
             CancellationToken cancellationToken,
-            string? buildPendingId = null)
+            string? buildPendingId = null,
+            TelegramReplyTarget? replyTarget = null)
         {
             var config = _config.LoadGlobalConfig();
             var token = EncryptionService.Decrypt(config.TelegramBotToken);
-            var chatId = _store.GetLastChatId();
+            var chatId = replyTarget is { IsValid: true } ? replyTarget.ChatId : _store.GetLastChatId();
             if (string.IsNullOrWhiteSpace(token) || chatId == 0 || !File.Exists(planFilePath))
             {
                 return;
@@ -2038,6 +2100,7 @@ namespace GitDeployPro.Services.Telegram
             // Document may arrive without a prior plan-mode card — still offer Build for that file.
             var pendingId = buildPendingId;
             if (string.IsNullOrWhiteSpace(pendingId)
+                && replyTarget is not { SuppressDeployKeyboard: true }
                 && CursorPlanCatalog.IsUnderPlansDir(projectPath, planFilePath))
             {
                 pendingId = TelegramPlanMdBroker.Instance.Register(projectPath, planFilePath);
@@ -2045,6 +2108,7 @@ namespace GitDeployPro.Services.Telegram
 
             JToken? markup = null;
             if (!string.IsNullOrWhiteSpace(pendingId)
+                && replyTarget is not { SuppressDeployKeyboard: true }
                 && CursorPlanCatalog.IsUnderPlansDir(projectPath, planFilePath))
             {
                 markup = TelegramPlanMdBroker.BuildDocumentKeyboard(pendingId);
@@ -2070,7 +2134,9 @@ namespace GitDeployPro.Services.Telegram
                             projectPath,
                             chunk,
                             isLast ? markup : null,
-                            parseMode: "HTML");
+                            parseMode: "HTML",
+                            replyToMessageId: i == 0 ? replyTarget?.ReplyToMessageId : null,
+                            messageThreadId: replyTarget?.MessageThreadId);
                     }
                 }
             }
@@ -2084,7 +2150,9 @@ namespace GitDeployPro.Services.Telegram
                 projectPath,
                 planFilePath,
                 caption,
-                markup);
+                markup,
+                replyToMessageId: replyTarget?.ReplyToMessageId,
+                messageThreadId: replyTarget?.MessageThreadId);
 
             var note = new TelegramChatMessage
             {
@@ -2190,7 +2258,7 @@ namespace GitDeployPro.Services.Telegram
             return Loc.T("cursor.usageFooter", usage.InputTokens, usage.OutputTokens);
         }
 
-        private void PostProgress(string projectPath, string text)
+        private void PostProgress(string projectPath, string text, TelegramReplyTarget? replyTarget = null)
         {
             // Keep progress as a single readable line (no vertical wrapping artifacts).
             var clean = (text ?? string.Empty)
@@ -2287,7 +2355,7 @@ namespace GitDeployPro.Services.Telegram
             {
                 var config = _config.LoadGlobalConfig();
                 var token = EncryptionService.Decrypt(config.TelegramBotToken);
-                var chatId = _store.GetLastChatId();
+                var chatId = replyTarget is { IsValid: true } ? replyTarget.ChatId : _store.GetLastChatId();
                 if (string.IsNullOrWhiteSpace(token) || chatId == 0)
                 {
                     return;
@@ -2298,14 +2366,19 @@ namespace GitDeployPro.Services.Telegram
                     chatId,
                     projectPath,
                     clean,
-                    BuildStopInlineMarkup());
+                    replyTarget is { SuppressDeployKeyboard: true } ? null : BuildStopInlineMarkup(),
+                    replyToMessageId: replyTarget?.ReplyToMessageId,
+                    messageThreadId: replyTarget?.MessageThreadId);
             }
             catch
             {
             }
         }
 
-        private void NotifyTelegramWorking(string projectPath, string text)
+        private void NotifyTelegramWorking(
+            string projectPath,
+            string text,
+            TelegramReplyTarget? replyTarget = null)
         {
             if (string.IsNullOrWhiteSpace(text))
             {
@@ -2316,7 +2389,7 @@ namespace GitDeployPro.Services.Telegram
             {
                 var config = _config.LoadGlobalConfig();
                 var token = EncryptionService.Decrypt(config.TelegramBotToken);
-                var chatId = _store.GetLastChatId();
+                var chatId = replyTarget is { IsValid: true } ? replyTarget.ChatId : _store.GetLastChatId();
                 if (string.IsNullOrWhiteSpace(token) || chatId == 0)
                 {
                     return;
@@ -2327,7 +2400,9 @@ namespace GitDeployPro.Services.Telegram
                     chatId,
                     projectPath,
                     text,
-                    BuildStopInlineMarkup());
+                    replyTarget is { SuppressDeployKeyboard: true } ? null : BuildStopInlineMarkup(),
+                    replyToMessageId: replyTarget?.ReplyToMessageId,
+                    messageThreadId: replyTarget?.MessageThreadId);
             }
             catch
             {
@@ -2539,7 +2614,11 @@ namespace GitDeployPro.Services.Telegram
         }
     }
 
-    internal readonly record struct PendingTurn(string ProjectPath, string Text, string? PhotoPath);
+    internal readonly record struct PendingTurn(
+        string ProjectPath,
+        string Text,
+        string? PhotoPath,
+        TelegramReplyTarget? ReplyTarget = null);
 
     public sealed class CursorAgentStatusInfo
     {

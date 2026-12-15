@@ -1,0 +1,360 @@
+<mah:MetroWindow x:Class="GitDeployPro.Windows.TelegramGroupRuleDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:mah="http://metro.mahapps.com/winfx/xaml/controls"
+        Title="Telegram group rule"
+        Height="740"
+        MinHeight="580"
+        Width="760"
+        MinWidth="640"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="CanResizeWithGrip"
+        Background="{StaticResource Surface.Base}"
+        Foreground="{StaticResource Text.Primary}"
+        WindowTitleBrush="{StaticResource Surface.Card}"
+        NonActiveWindowTitleBrush="{StaticResource Surface.Card}">
+    <Grid Margin="20,16,20,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" Padding="0,0,8,0">
+            <StackPanel>
+                <TextBlock Text="Tip: Add the bot to your group (as Admin or with Group Privacy disabled in @BotFather) and send /chatid as an admin to copy the Chat ID and Topic ID."
+                           Foreground="{StaticResource Text.Muted}"
+                           FontSize="11"
+                           TextWrapping="Wrap"
+                           Margin="0,0,0,14" />
+
+                <!-- BASICS -->
+                <CheckBox x:Name="EnabledCheckBox"
+                          Content="Rule enabled"
+                          IsChecked="True"
+                          Foreground="{StaticResource Text.Secondary}"
+                          FontSize="12"
+                          Margin="0,0,0,12" />
+
+                <TextBlock Text="Rule title" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4" />
+                <TextBox x:Name="TitleTextBox"
+                         Style="{StaticResource App.InputTextBox}"
+                         Height="32"
+                         mah:TextBoxHelper.Watermark="e.g. Ops Receipts Group"
+                         Margin="0,0,0,10" />
+
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="180" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="Telegram Chat ID (negative for groups)" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4" />
+                        <TextBox x:Name="ChatIdTextBox"
+                                 Style="{StaticResource App.InputTextBox}"
+                                 Height="32"
+                                 FontFamily="{StaticResource FontFamily.Mono}"
+                                 mah:TextBoxHelper.Watermark="-1001234567890" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="Topic ID (optional)" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4" />
+                        <TextBox x:Name="TopicIdTextBox"
+                                 Style="{StaticResource App.InputTextBox}"
+                                 Height="32"
+                                 FontFamily="{StaticResource FontFamily.Mono}"
+                                 mah:TextBoxHelper.Watermark="Leave blank = all" />
+                    </StackPanel>
+                </Grid>
+
+                <TextBlock Text="Allowed user IDs for this group (comma-separated; empty = any group member)"
+                           FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4" />
+                <TextBox x:Name="AllowedUsersTextBox"
+                         Style="{StaticResource App.InputTextBox}"
+                         Height="32"
+                         FontFamily="{StaticResource FontFamily.Mono}"
+                         mah:TextBoxHelper.Watermark="123456789, 987654321 (optional)"
+                         Margin="0,0,0,14" />
+
+                <!-- ROUTING & EXECUTION -->
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="Role mode" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4" />
+                        <ComboBox x:Name="RoleModeComboBox" Height="32" SelectionChanged="ModeCombo_SelectionChanged">
+                            <ComboBoxItem Content="Ops Agent (Isolated)" Tag="OpsAgent" />
+                            <ComboBoxItem Content="Coding Project" Tag="CodingProject" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="Execution mode" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4" />
+                        <ComboBox x:Name="ExecutionModeComboBox" Height="32" SelectionChanged="ModeCombo_SelectionChanged">
+                            <ComboBoxItem Content="Agent Direct" Tag="AgentDirect" />
+                            <ComboBoxItem Content="Structured JSON → Webhook" Tag="StructuredJsonWebhook" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="4">
+                        <TextBlock Text="Trigger mode" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4" />
+                        <ComboBox x:Name="TriggerModeComboBox" Height="32">
+                            <ComboBoxItem Content="All messages" Tag="AllMessages" />
+                            <ComboBoxItem Content="Photo / Document only" Tag="PhotoOrDocumentOnly" />
+                            <ComboBoxItem Content="Mention / Reply only" Tag="MentionOrReplyOnly" />
+                        </ComboBox>
+                    </StackPanel>
+                </Grid>
+
+                <WrapPanel Margin="0,2,0,14">
+                    <CheckBox x:Name="StatelessCheckBox"
+                              Content="Stateless per message (one-shot, no session resume)"
+                              IsChecked="True"
+                              Foreground="{StaticResource Text.Secondary}"
+                              FontSize="12"
+                              Margin="0,0,18,6" />
+                    <CheckBox x:Name="ReplyToTriggerCheckBox"
+                              Content="Reply directly to triggering message"
+                              IsChecked="True"
+                              Foreground="{StaticResource Text.Secondary}"
+                              FontSize="12"
+                              Margin="0,0,18,6" />
+                    <CheckBox x:Name="WorkingNoticeCheckBox"
+                              Content="Send working notice in group"
+                              IsChecked="False"
+                              Foreground="{StaticResource Text.Secondary}"
+                              FontSize="12"
+                              Margin="0,0,18,6" />
+                    <CheckBox x:Name="AllowCodingCommandsCheckBox"
+                              Content="Enable Preview / Deploy / Terminal / Status buttons (Coding Project, admins only)"
+                              IsChecked="True"
+                              Foreground="{StaticResource Text.Secondary}"
+                              FontSize="12"
+                              Margin="0,0,0,6" />
+                </WrapPanel>
+
+                <!-- PROJECT & ENGINE -->
+                <TextBlock Text="Bound project folder (optional for Ops; required for Coding Project)"
+                           FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4" />
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="8" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBox x:Name="ProjectPathTextBox"
+                             Grid.Column="0"
+                             Style="{StaticResource App.InputTextBox}"
+                             Height="32"
+                             mah:TextBoxHelper.Watermark="C:\laragon\www\my-project" />
+                    <Button Grid.Column="2"
+                            Content="Browse…"
+                            Height="32"
+                            MinWidth="84"
+                            Style="{StaticResource App.Button.Ghost}"
+                            Click="BrowseProjectButton_Click" />
+                </Grid>
+
+                <Grid Margin="0,0,0,14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="200" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0">
+                        <TextBlock Text="AI engine override" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4" />
+                        <ComboBox x:Name="EngineOverrideComboBox" Height="32">
+                            <ComboBoxItem Content="Global default" Tag="" />
+                            <ComboBoxItem Content="Cursor" Tag="cursor" />
+                            <ComboBoxItem Content="Claude Code" Tag="claude" />
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="Model override (optional)" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4" />
+                        <TextBox x:Name="ModelOverrideTextBox"
+                                 Style="{StaticResource App.InputTextBox}"
+                                 Height="32"
+                                 FontFamily="{StaticResource FontFamily.Mono}"
+                                 mah:TextBoxHelper.Watermark="Leave blank = engine default" />
+                    </StackPanel>
+                </Grid>
+
+                <!-- INSTRUCTIONS -->
+                <StackPanel x:Name="OpsInstructionsPanel">
+                    <TextBlock Text="Instructions markdown file (optional; absolute or relative to project)"
+                               FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4" />
+                    <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="8" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="InstructionsFileTextBox"
+                                 Grid.Column="0"
+                                 Style="{StaticResource App.InputTextBox}"
+                                 Height="32"
+                                 mah:TextBoxHelper.Watermark="docs\ops-agent-instructions.md" />
+                        <Button Grid.Column="2"
+                                Content="Browse…"
+                                Height="32"
+                                MinWidth="84"
+                                Style="{StaticResource App.Button.Ghost}"
+                                Click="BrowseInstructionsButton_Click" />
+                    </Grid>
+
+                    <Grid Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="6" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0"
+                                   Text="Group rules / instructions (Persian or English)"
+                                   FontWeight="SemiBold"
+                                   FontSize="12"
+                                   VerticalAlignment="Center" />
+                        <Button x:Name="ToggleDirectionButton"
+                                Grid.Column="1"
+                                Content="RTL / LTR"
+                                Height="24"
+                                Padding="10,0"
+                                FontSize="11"
+                                Style="{StaticResource App.Button.Ghost}"
+                                Click="ToggleDirectionButton_Click" />
+                        <Button x:Name="ExpandPromptButton"
+                                Grid.Column="3"
+                                Content="Open large editor…"
+                                Height="24"
+                                Padding="10,0"
+                                FontSize="11"
+                                Style="{StaticResource App.Button.Ghost}"
+                                Click="ExpandPromptButton_Click" />
+                    </Grid>
+                    <TextBox x:Name="SystemPromptTextBox"
+                             Style="{StaticResource App.InputTextBox.Multiline}"
+                             AcceptsReturn="True"
+                             AcceptsTab="True"
+                             TextWrapping="Wrap"
+                             FontSize="13"
+                             Padding="10,8"
+                             VerticalContentAlignment="Top"
+                             MinHeight="160"
+                             MaxHeight="320"
+                             VerticalScrollBarVisibility="Auto"
+                             Margin="0,0,0,14" />
+                </StackPanel>
+
+                <!-- WEBHOOK SETTINGS -->
+                <Border x:Name="WebhookSectionBorder"
+                        Background="{StaticResource Surface.Card}"
+                        BorderBrush="{StaticResource Border.Subtle}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="12"
+                        Margin="0,0,0,8">
+                    <StackPanel>
+                        <TextBlock Text="Structured JSON → Webhook settings"
+                                   FontWeight="SemiBold"
+                                   FontSize="13"
+                                   Margin="0,0,0,8" />
+
+                        <TextBlock Text="Webhook POST URL" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4" />
+                        <TextBox x:Name="WebhookUrlTextBox"
+                                 Style="{StaticResource App.InputTextBox}"
+                                 Height="32"
+                                 FontFamily="{StaticResource FontFamily.Mono}"
+                                 mah:TextBoxHelper.Watermark="https://example.com/api/bot/ingest"
+                                 Margin="0,0,0,10" />
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="180" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="Auth header name" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4" />
+                                <TextBox x:Name="WebhookAuthHeaderTextBox"
+                                         Style="{StaticResource App.InputTextBox}"
+                                         Height="32"
+                                         FontFamily="{StaticResource FontFamily.Mono}"
+                                         Text="Authorization" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Auth token / header value (DPAPI encrypted)" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4" />
+                                <PasswordBox x:Name="WebhookAuthTokenBox"
+                                             Height="32"
+                                             PasswordChanged="WebhookAuthTokenBox_PasswordChanged" />
+                                <TextBlock x:Name="WebhookTokenHintText"
+                                           FontSize="10"
+                                           Foreground="{StaticResource Text.Muted}"
+                                           Margin="0,3,0,0" />
+                            </StackPanel>
+                        </Grid>
+
+                        <CheckBox x:Name="WebhookSendAttachmentCheckBox"
+                                  Content="Send attached photo/file via multipart/form-data (file + ai_json + telegram_json)"
+                                  IsChecked="True"
+                                  Foreground="{StaticResource Text.Secondary}"
+                                  FontSize="12"
+                                  Margin="0,0,0,10" />
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="12" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0">
+                                <TextBlock Text="Skip boolean field (optional)" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4" />
+                                <TextBox x:Name="WebhookSkipFieldTextBox"
+                                         Style="{StaticResource App.InputTextBox}"
+                                         Height="32"
+                                         FontFamily="{StaticResource FontFamily.Mono}"
+                                         mah:TextBoxHelper.Watermark="e.g. is_relevant" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                                <TextBlock Text="Fallback reply template (optional)" FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4" />
+                                <TextBox x:Name="WebhookReplyTemplateTextBox"
+                                         Style="{StaticResource App.InputTextBox}"
+                                         Height="32"
+                                         mah:TextBoxHelper.Watermark="✅ ثبت شد ({amount})" />
+                            </StackPanel>
+                        </Grid>
+
+                        <TextBlock Text="Static metadata JSON (optional; forwarded as static_json / static)"
+                                   FontWeight="SemiBold" FontSize="12" Margin="0,0,0,4" />
+                        <TextBox x:Name="WebhookStaticJsonTextBox"
+                                 Style="{StaticResource App.InputTextBox.Multiline}"
+                                 FontFamily="{StaticResource FontFamily.Mono}"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 MinHeight="54"
+                                 MaxHeight="100"
+                                 VerticalScrollBarVisibility="Auto"
+                                 mah:TextBoxHelper.Watermark='{}{"source":"telegram-ops"}' />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </ScrollViewer>
+
+        <StackPanel Grid.Row="1" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <Button Content="Save rule"
+                    Width="104"
+                    Height="32"
+                    Margin="0,0,10,0"
+                    Style="{StaticResource App.Button.Primary}"
+                    IsDefault="True"
+                    Click="SaveButton_Click" />
+            <Button Content="Cancel"
+                    Width="90"
+                    Height="32"
+                    Style="{StaticResource App.Button.Ghost}"
+                    IsCancel="True"
+                    Click="CancelButton_Click" />
+        </StackPanel>
+    </Grid>
+</mah:MetroWindow>

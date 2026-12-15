@@ -154,6 +154,10 @@
         minimap: { enabled: true }
       });
 
+      editor.onDidFocusEditorText(() => notifyHost({ Type: "editorFocused" }));
+      editor.onDidFocusEditorWidget(() => notifyHost({ Type: "editorFocused" }));
+      document.addEventListener("pointerdown", () => notifyHost({ Type: "editorFocused" }), true);
+
       applyRemoteRefreshAction();
 
       if (pendingPayload) {
@@ -257,6 +261,7 @@
     };
 
     window.__focusEditor = function() {
+      try { window.focus(); } catch {}
       if (editor) {
         editor.focus();
       }
@@ -264,6 +269,7 @@
 
     window.__moveCursor = function(direction, opts) {
       if (!editor) return;
+      try { window.focus(); } catch {}
       editor.focus();
       opts = opts || {};
       const shift = !!opts.shift;

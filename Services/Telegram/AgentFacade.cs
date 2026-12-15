@@ -62,8 +62,20 @@ namespace GitDeployPro.Services.Telegram
             });
         }
 
-        public static void EnqueueUserTurn(string projectPath, string text, string? photoPath)
-            => Active.EnqueueUserTurn(projectPath, text, photoPath);
+        public static void EnqueueUserTurn(
+            string projectPath,
+            string text,
+            string? photoPath,
+            TelegramReplyTarget? replyTarget = null)
+            => Active.EnqueueUserTurn(projectPath, text, photoPath, replyTarget);
+
+        public static void EnqueueUserTurnForEngine(
+            AgentEngineKind engine,
+            string projectPath,
+            string text,
+            string? photoPath,
+            TelegramReplyTarget? replyTarget = null)
+            => Drivers[engine].EnqueueUserTurn(projectPath, text, photoPath, replyTarget);
 
         public static void PrewarmForProject(string projectPath)
             => Active.PrewarmForProject(projectPath);
@@ -132,6 +144,7 @@ namespace GitDeployPro.Services.Telegram
 
         public static void Shutdown()
         {
+            TelegramGroupOpsRunner.Instance.Shutdown();
             foreach (var driver in Drivers.Values)
             {
                 driver.Shutdown();
