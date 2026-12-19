@@ -5,11 +5,13 @@ namespace GitDeployPro.Services.Modem
     public static class ModemDriverFactory
     {
         public const string HuaweiHiLink = "HuaweiHiLink";
+        public const string TpLinkLte = "TpLinkLte";
 
         /// <summary>Register new modem drivers here.</summary>
         public static IReadOnlyList<IModemDriver> All { get; } = new IModemDriver[]
         {
-            new HuaweiHiLinkModemDriver()
+            new HuaweiHiLinkModemDriver(),
+            new TpLinkLteModemDriver()
         };
 
         public static IModemDriver Create(string? driverId)

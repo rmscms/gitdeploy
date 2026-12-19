@@ -1085,7 +1085,7 @@
   "modem.url": "Modem admin URL",
   "modem.username": "Username",
   "modem.password": "Password",
-  "modem.passwordHint": "Leave empty to keep the saved password. Stored encrypted (DPAPI). Usage reading for Huawei HiLink works without it.",
+  "modem.passwordHint": "Leave empty to keep the saved password. Stored encrypted (DPAPI). TP-Link requires the admin password for usage and SMS; Huawei HiLink usage works without it.",
   "modem.planGb": "Plan size (GB)",
   "modem.pollSeconds": "Poll every (seconds)",
   "modem.thresholds": "Alert at usage % (comma-separated)",

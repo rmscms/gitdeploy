@@ -37,6 +37,7 @@ namespace GitDeployPro.Pages
         private bool _suppressLanguageComboChange;
         private bool _suppressEditorModeChange;
         private bool _suppressTerminalAppearanceChange;
+        private bool _suppressModemDriverChange;
         private readonly List<string> _draftAssignedFtpIds = new();
         private string _draftDefaultFtpId = string.Empty;
         private bool _draftFtpConfirmed = true;
@@ -3641,10 +3642,20 @@ namespace GitDeployPro.Pages
                 return;
             }
 
-            ModemDriverCombo.ItemsSource = GitDeployPro.Services.Modem.ModemDriverFactory.All;
-            ModemDriverCombo.SelectedValue = GitDeployPro.Services.Modem.ModemDriverFactory.Create(cfg.ModemDriver).DriverId;
-            ModemEnabledCheckBox.IsChecked = cfg.ModemEnabled;
-            ModemUrlTextBox.Text = string.IsNullOrWhiteSpace(cfg.ModemBaseUrl) ? "http://192.168.8.1" : cfg.ModemBaseUrl;
+            _suppressModemDriverChange = true;
+            try
+            {
+                var driver = GitDeployPro.Services.Modem.ModemDriverFactory.Create(cfg.ModemDriver);
+                ModemDriverCombo.ItemsSource = GitDeployPro.Services.Modem.ModemDriverFactory.All;
+                ModemDriverCombo.SelectedValue = driver.DriverId;
+                ModemEnabledCheckBox.IsChecked = cfg.ModemEnabled;
+                MahApps.Metro.Controls.TextBoxHelper.SetWatermark(ModemUrlTextBox, driver.DefaultBaseUrl);
+                ModemUrlTextBox.Text = string.IsNullOrWhiteSpace(cfg.ModemBaseUrl) ? driver.DefaultBaseUrl : cfg.ModemBaseUrl;
+            }
+            finally
+            {
+                _suppressModemDriverChange = false;
+            }
             ModemUserTextBox.Text = cfg.ModemUsername ?? string.Empty;
             ModemPasswordBox.Password = string.Empty;
             ModemPlanTextBox.Text = cfg.ModemPlanGb > 0
@@ -3683,6 +3694,29 @@ namespace GitDeployPro.Pages
                     cfg.ModemAutoRebootMaxPerDay <= 0 ? 3 : cfg.ModemAutoRebootMaxPerDay,
                     1,
                     12).ToString();
+            }
+        }
+
+        private void ModemDriverCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_suppressModemDriverChange || ModemUrlTextBox == null)
+            {
+                return;
+            }
+
+            if (ModemDriverCombo?.SelectedItem is not GitDeployPro.Services.Modem.IModemDriver driver)
+            {
+                return;
+            }
+
+            MahApps.Metro.Controls.TextBoxHelper.SetWatermark(ModemUrlTextBox, driver.DefaultBaseUrl);
+            var current = (ModemUrlTextBox.Text ?? string.Empty).Trim().TrimEnd('/');
+            var isKnownDefault = string.IsNullOrEmpty(current) ||
+                GitDeployPro.Services.Modem.ModemDriverFactory.All.Any(d =>
+                    string.Equals(d.DefaultBaseUrl.TrimEnd('/'), current, StringComparison.OrdinalIgnoreCase));
+            if (isKnownDefault)
+            {
+                ModemUrlTextBox.Text = driver.DefaultBaseUrl;
             }
         }
 

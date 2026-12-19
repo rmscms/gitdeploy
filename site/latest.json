@@ -1,16 +1,13 @@
 {
-  "version": "2.8.63",
-  "fileName": "GitDeployPro-2.8.63.exe",
-  "downloadUrl": "versions/GitDeployPro-2.8.63.exe",
-  "sha256": "F05D53D7CC9E3D0B5CD8BE1B78074EEEC89E80444E9CB95A47EEDAAB8757676E",
-  "releaseNotes": "Feature: Telegram group rules — ops and coding groups/topics with their own project, prompt, engine, allowed users, isolated replies, and connect-from-chat\nFeature: Structured JSON webhook — validate AI JSON and POST it with the attachment before the success reply\nFix: Monaco arrow keys stay in the editor when a hidden terminal or WPF focus would steal them\nFix: Package/top-up SMS no longer repeats on every modem poll — persisted SMS ids, watermark before reboot, skip when package already applied\nFix: Package SMS respects auto-reboot off and only reconnects VPN",
+  "version": "2.8.74",
+  "fileName": "GitDeployPro-2.8.74.exe",
+  "downloadUrl": "versions/GitDeployPro-2.8.74.exe",
+  "sha256": "5DA60CC5E8626A6F616E777BAF333C51092F1C19276D99C4FA5A511EE746CA4C",
+  "releaseNotes": "Feature: TP-Link LTE (MR-series) modem driver — supports GDPR-encrypted /cgi_gdpr (AES-128-CBC + RSA-512), live data usage & speeds, cellular link status, Inbox/Sent SMS read/send/delete, modem reboot, and automatic default admin URL switching in Settings\nFix: Modem driver dropdown now renders friendly driver names with themed ComboBox styling instead of raw class names",
   "changelog": [
-    "Feature: Telegram group rules — ops and coding groups/topics with their own project, prompt, engine, allowed users, isolated replies, and connect-from-chat",
-    "Feature: Structured JSON webhook — validate AI JSON and POST it with the attachment before the success reply",
-    "Fix: Monaco arrow keys stay in the editor when a hidden terminal or WPF focus would steal them",
-    "Fix: Package/top-up SMS no longer repeats on every modem poll — persisted SMS ids, watermark before reboot, skip when package already applied",
-    "Fix: Package SMS respects auto-reboot off and only reconnects VPN"
+    "Feature: TP-Link LTE (MR-series) modem driver — supports GDPR-encrypted /cgi_gdpr (AES-128-CBC + RSA-512), live data usage & speeds, cellular link status, Inbox/Sent SMS read/send/delete, modem reboot, and automatic default admin URL switching in Settings",
+    "Fix: Modem driver dropdown now renders friendly driver names with themed ComboBox styling instead of raw class names"
   ],
   "mandatory": false,
-  "publishedUtc": "2026-12-15T14:27:33Z"
+  "publishedUtc": "2026-12-19T08:59:01Z"
 }

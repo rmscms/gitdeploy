@@ -1408,8 +1408,15 @@
                                 <TextBlock Text="{loc:T modem.driver}" Margin="0,0,0,6" Style="{StaticResource App.MutedTextStyle}" FontSize="11" />
                                 <ComboBox x:Name="ModemDriverCombo"
                                           Height="34"
-                                          DisplayMemberPath="DisplayName"
-                                          SelectedValuePath="DriverId" />
+                                          Style="{StaticResource App.InputComboBox}"
+                                          SelectedValuePath="DriverId"
+                                          SelectionChanged="ModemDriverCombo_SelectionChanged">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <TextBlock Text="{Binding DisplayName}" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
 
                                 <TextBlock Text="{loc:T modem.url}" Margin="0,12,0,6" Style="{StaticResource App.MutedTextStyle}" FontSize="11" />
                                 <TextBox x:Name="ModemUrlTextBox"

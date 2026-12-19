@@ -30,6 +30,8 @@ namespace GitDeployPro.Services.Modem
         public string DisplayName => "Huawei HiLink";
         public string DefaultBaseUrl => "http://192.168.8.1";
 
+        public override string ToString() => DisplayName;
+
         // ---- usage (no login) ---------------------------------------------------------------
 
         public async Task<ModemUsage> GetUsageAsync(ModemConnection connection, CancellationToken cancellationToken)
