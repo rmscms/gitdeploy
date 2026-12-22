@@ -178,7 +178,12 @@ namespace GitDeployPro.Services
             copy.ProjectPath = NormalizeProjectPath(copy.ProjectPath);
             copy.AllowedUserIds = copy.AllowedUserIds.Trim();
             copy.EngineOverride = copy.EngineOverride.Trim().ToLowerInvariant();
-            if (copy.EngineOverride is not ("cursor" or "claude"))
+            if (copy.EngineOverride is "gemini" or "agy")
+            {
+                copy.EngineOverride = "google";
+            }
+
+            if (copy.EngineOverride is not ("cursor" or "claude" or "google"))
             {
                 copy.EngineOverride = string.Empty;
             }

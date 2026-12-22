@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Data.Sqlite;
 using Newtonsoft.Json.Linq;
 
 namespace GitDeployPro.Services.Telegram
@@ -61,10 +62,18 @@ namespace GitDeployPro.Services.Telegram
 
         private static async Task<CursorAccountUsageSnapshot> FetchFreshAsync(CancellationToken cancellationToken)
         {
+            var (email, tier) = TryReadLocalAccountMeta();
             var token = TryReadAccessToken();
             if (string.IsNullOrWhiteSpace(token))
             {
-                return CursorAccountUsageSnapshot.Unavailable("no Cursor auth.json token");
+                return new CursorAccountUsageSnapshot
+                {
+                    Ok = false,
+                    Error = "Cursor encrypts auth token (live % unavailable locally)",
+                    AccountEmail = email,
+                    SubscriptionTier = tier,
+                    FetchedUtc = DateTime.UtcNow
+                };
             }
 
             try
@@ -82,8 +91,14 @@ namespace GitDeployPro.Services.Telegram
                 var body = await res.Content.ReadAsStringAsync(linked.Token).ConfigureAwait(false);
                 if (!res.IsSuccessStatusCode)
                 {
-                    return CursorAccountUsageSnapshot.Unavailable(
-                        $"HTTP {(int)res.StatusCode}");
+                    return new CursorAccountUsageSnapshot
+                    {
+                        Ok = false,
+                        Error = $"HTTP {(int)res.StatusCode}",
+                        AccountEmail = email,
+                        SubscriptionTier = tier,
+                        FetchedUtc = DateTime.UtcNow
+                    };
                 }
 
                 var jo = JObject.Parse(body);
@@ -98,6 +113,8 @@ namespace GitDeployPro.Services.Telegram
                 return new CursorAccountUsageSnapshot
                 {
                     Ok = true,
+                    AccountEmail = email,
+                    SubscriptionTier = tier,
                     CursorModelsPercent = cursorModelsPct,
                     OtherModelsPercent = otherModelsPct,
                     TotalPercent = (int)Math.Round(totalPct, MidpointRounding.AwayFromZero),
@@ -111,8 +128,73 @@ namespace GitDeployPro.Services.Telegram
             }
             catch (Exception ex)
             {
-                return CursorAccountUsageSnapshot.Unavailable(ex.Message);
+                return new CursorAccountUsageSnapshot
+                {
+                    Ok = false,
+                    Error = ex.Message,
+                    AccountEmail = email,
+                    SubscriptionTier = tier,
+                    FetchedUtc = DateTime.UtcNow
+                };
             }
+        }
+
+        private static (string Email, string Tier) TryReadLocalAccountMeta()
+        {
+            var email = string.Empty;
+            var tier = string.Empty;
+
+            try
+            {
+                var cliCfg = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    ".cursor",
+                    "cli-config.json");
+                if (File.Exists(cliCfg))
+                {
+                    var jo = JObject.Parse(File.ReadAllText(cliCfg));
+                    email = jo["authInfo"]?["email"]?.ToString()?.Trim() ?? string.Empty;
+                }
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                var vscdb = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "Cursor",
+                    "User",
+                    "globalStorage",
+                    "state.vscdb");
+                if (File.Exists(vscdb))
+                {
+                    using var conn = new SqliteConnection($"Data Source={vscdb};Mode=ReadOnly");
+                    conn.Open();
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = "SELECT key, value FROM ItemTable WHERE key IN ('cursorAuth/cachedEmail', 'cursorAuth/stripeMembershipType')";
+                    using var reader = cmd.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        var k = reader.IsDBNull(0) ? string.Empty : reader.GetString(0);
+                        var v = reader.IsDBNull(1) ? string.Empty : reader.GetString(1).Trim();
+                        if (k == "cursorAuth/cachedEmail" && string.IsNullOrWhiteSpace(email) && !string.IsNullOrWhiteSpace(v))
+                        {
+                            email = v;
+                        }
+                        else if (k == "cursorAuth/stripeMembershipType" && !string.IsNullOrWhiteSpace(v))
+                        {
+                            tier = v;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            return (email, tier);
         }
 
         private static string? TryReadAccessToken()
@@ -160,6 +242,8 @@ namespace GitDeployPro.Services.Telegram
     {
         public bool Ok { get; init; }
         public string Error { get; init; } = "";
+        public string AccountEmail { get; init; } = "";
+        public string SubscriptionTier { get; init; } = "";
         /// <summary>IDE "Cursor Models: X% used" (auto bucket).</summary>
         public int CursorModelsPercent { get; init; }
         /// <summary>IDE "Other Models: Y% used" (named/API bucket).</summary>

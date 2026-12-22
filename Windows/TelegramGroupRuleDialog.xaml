@@ -168,6 +168,7 @@
                         <ComboBox x:Name="EngineOverrideComboBox" Height="32">
                             <ComboBoxItem Content="Global default" Tag="" />
                             <ComboBoxItem Content="Cursor" Tag="cursor" />
+                            <ComboBoxItem Content="Google AI" Tag="google" />
                             <ComboBoxItem Content="Claude Code" Tag="claude" />
                         </ComboBox>
                     </StackPanel>

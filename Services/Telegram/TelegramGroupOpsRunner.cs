@@ -171,7 +171,12 @@ namespace GitDeployPro.Services.Telegram
             var state = LoadRuleState(rule.Id);
             var resumeSessionId = rule.StatelessPerMessage
                 ? null
-                : (engine == AgentEngineKind.Claude ? state.ClaudeSessionId : state.CursorSessionId);
+                : engine switch
+                {
+                    AgentEngineKind.Claude => state.ClaudeSessionId,
+                    AgentEngineKind.Google => state.GoogleSessionId,
+                    _ => state.CursorSessionId
+                };
 
             var isResuming = !string.IsNullOrWhiteSpace(resumeSessionId);
             var prompt = BuildOpsPrompt(turn, workspace, isResuming);
@@ -215,7 +220,8 @@ namespace GitDeployPro.Services.Telegram
                     rule.Id,
                     engine == AgentEngineKind.Cursor ? run.SessionId : null,
                     engine == AgentEngineKind.Claude ? run.SessionId : null,
-                    "OK");
+                    "OK",
+                    engine == AgentEngineKind.Google ? run.SessionId : null);
             }
 
             if (rule.ExecutionMode == TelegramGroupExecutionMode.StructuredJsonWebhook)
@@ -234,6 +240,13 @@ namespace GitDeployPro.Services.Telegram
             if (string.Equals(ov, "claude", StringComparison.OrdinalIgnoreCase))
             {
                 return AgentEngineKind.Claude;
+            }
+
+            if (string.Equals(ov, "google", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(ov, "gemini", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(ov, "agy", StringComparison.OrdinalIgnoreCase))
+            {
+                return AgentEngineKind.Google;
             }
 
             if (string.Equals(ov, "cursor", StringComparison.OrdinalIgnoreCase))
@@ -263,6 +276,19 @@ namespace GitDeployPro.Services.Telegram
             string? resumeSessionId,
             CancellationToken cancellationToken)
         {
+            if (engine == AgentEngineKind.Google)
+            {
+                return await GoogleAgentBridge.Instance
+                    .RunOneShotIsolatedAsync(
+                        workspace,
+                        prompt,
+                        modelOverride,
+                        resumeSessionId,
+                        onProgress: null,
+                        cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
             if (engine == AgentEngineKind.Claude)
             {
                 return await ClaudeAgentBridge.Instance
@@ -1079,7 +1105,7 @@ namespace GitDeployPro.Services.Telegram
             }
         }
 
-        private void SaveRuleStatus(string ruleId, string? cursorSessionId, string? claudeSessionId, string status)
+        private void SaveRuleStatus(string ruleId, string? cursorSessionId, string? claudeSessionId, string status, string? googleSessionId = null)
         {
             lock (_stateGate)
             {
@@ -1094,6 +1120,11 @@ namespace GitDeployPro.Services.Telegram
                     if (!string.IsNullOrWhiteSpace(claudeSessionId))
                     {
                         state.ClaudeSessionId = claudeSessionId.Trim();
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(googleSessionId))
+                    {
+                        state.GoogleSessionId = googleSessionId.Trim();
                     }
 
                     state.LastRunUtc = DateTime.UtcNow;
@@ -1119,6 +1150,10 @@ namespace GitDeployPro.Services.Telegram
                     {
                         state.ClaudeSessionId = string.Empty;
                     }
+                    else if (engine == AgentEngineKind.Google)
+                    {
+                        state.GoogleSessionId = string.Empty;
+                    }
                     else
                     {
                         state.CursorSessionId = string.Empty;
@@ -1138,6 +1173,7 @@ namespace GitDeployPro.Services.Telegram
         {
             public string CursorSessionId { get; set; } = "";
             public string ClaudeSessionId { get; set; } = "";
+            public string GoogleSessionId { get; set; } = "";
             public DateTime? LastRunUtc { get; set; }
             public string LastStatus { get; set; } = "";
         }

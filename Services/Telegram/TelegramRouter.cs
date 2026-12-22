@@ -36,6 +36,7 @@ namespace GitDeployPro.Services.Telegram
         public const string CallbackEngineMenu = "agent:engine:menu";
         public const string CallbackEngineCursor = "agent:engine:cursor";
         public const string CallbackEngineClaude = "agent:engine:claude";
+        public const string CallbackEngineGoogle = "agent:engine:google";
         public const string CallbackTermPrefix = "term:";
         public const string CallbackTermCmdPrefix = "term:cmd:";
         public const string CallbackTermClose = "term:close";
@@ -858,6 +859,12 @@ namespace GitDeployPro.Services.Telegram
                 {
                     AgentFacade.EnqueueUserTurnForEngine(AgentEngineKind.Claude, projectPath, agentText, photoPath, replyTarget);
                 }
+                else if (string.Equals(ov, "google", StringComparison.OrdinalIgnoreCase)
+                         || string.Equals(ov, "gemini", StringComparison.OrdinalIgnoreCase)
+                         || string.Equals(ov, "agy", StringComparison.OrdinalIgnoreCase))
+                {
+                    AgentFacade.EnqueueUserTurnForEngine(AgentEngineKind.Google, projectPath, agentText, photoPath, replyTarget);
+                }
                 else
                 {
                     AgentFacade.EnqueueUserTurn(projectPath, agentText, photoPath, replyTarget);
@@ -1261,6 +1268,7 @@ namespace GitDeployPro.Services.Telegram
                     || string.Equals(data, CallbackEngineMenu, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(data, CallbackEngineCursor, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(data, CallbackEngineClaude, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(data, CallbackEngineGoogle, StringComparison.OrdinalIgnoreCase)
                     || data.StartsWith(CallbackModelFamilyPrefix, StringComparison.OrdinalIgnoreCase)
                     || data.StartsWith(CallbackModelPrefix, StringComparison.OrdinalIgnoreCase))
                 {
@@ -1420,44 +1428,82 @@ namespace GitDeployPro.Services.Telegram
         {
             var config = _config.LoadGlobalConfig();
             var active = ResolveInboundProjectPath(config);
+            var engine = AgentFacade.GetActiveEngine();
             var status = AgentFacade.GetAgentStatus(active);
             var pending = await TelegramDeployCoordinator.GetPendingChangeCountAsync(active).ConfigureAwait(false);
             var workspace = CursorWorkspaceRoots.GetRoots(active);
-            var accountUsage = await CursorAccountUsageService.GetAsync(cancellationToken).ConfigureAwait(false);
-            var lastLine = status.LastActivityUtc.HasValue
-                ? status.LastActivityUtc.Value.ToLocalTime().ToString("HH:mm:ss")
-                : "—";
-            var html =
-                $"<b>{TelegramMarkup.Html(Loc.T("telegram.statusTitle"))}</b>\n" +
-                $"{TelegramMarkup.Html(Loc.T("telegram.homeActive"))} <code>{TelegramMarkup.Html(TelegramPaths.DisplayName(active))}</code>\n" +
-                $"{TelegramMarkup.Html(Loc.T("telegram.projectKindActive", TelegramProjectProfile.GetKindLabel(active)))}\n" +
-                $"{TelegramMarkup.Html(Loc.T("telegram.engineActive", AgentFacade.DisplayName(AgentFacade.GetActiveEngine())))}\n" +
-                $"{TelegramMarkup.Html(Loc.T("telegram.statusAgent"))}: " +
-                (status.Enabled
-                    ? (status.DaemonAlive ? Loc.T("telegram.statusAlive") : Loc.T("telegram.statusDead"))
-                    : Loc.T("telegram.statusDisabled")) + "\n" +
-                $"{TelegramMarkup.Html(Loc.T("telegram.statusModel"))}: <code>{TelegramMarkup.Html(status.Model)}</code>\n" +
-                $"{TelegramMarkup.Html(Loc.T("telegram.statusQueue"))}: {status.QueueDepth}" +
-                (status.TurnBusy ? " (" + TelegramMarkup.Html(Loc.T("telegram.statusBusy")) + ")" : string.Empty) + "\n" +
-                $"{TelegramMarkup.Html(Loc.T("telegram.statusSession"))}: <code>{TelegramMarkup.Html(status.SessionHint)}</code>\n" +
-                $"{TelegramMarkup.Html(Loc.T("telegram.statusMode"))}: <code>{TelegramMarkup.Html(status.AgentMode)}</code>\n" +
-                $"{TelegramMarkup.Html(Loc.T("telegram.statusLast"))}: {TelegramMarkup.Html(lastLine)}";
 
-            html += "\n" + FormatAccountUsageHtml(accountUsage);
-            html += "\n" + FormatUsageStatusHtml(status);
-            html += "\n" + FormatCursorDiskStatusHtml();
+            var stateLabel = !status.Enabled
+                ? "🔴 " + Loc.T("telegram.statusDisabled")
+                : status.TurnBusy
+                    ? "🟡 " + Loc.T("telegram.statusBusy")
+                    : status.DaemonAlive
+                        ? "🟢 " + Loc.T("telegram.statusAlive")
+                        : "🔴 " + Loc.T("telegram.statusDead");
+
+            var lines = new List<string>
+            {
+                $"<b>📊 {TelegramMarkup.Html(Loc.T("telegram.statusTitle"))}</b>",
+                $"{TelegramMarkup.Html(Loc.T("telegram.homeActive"))} <code>{TelegramMarkup.Html(TelegramPaths.DisplayName(active))}</code>",
+                $"{TelegramMarkup.Html(Loc.T("telegram.engineActive", AgentFacade.DisplayName(engine)))} · {stateLabel}",
+                $"{TelegramMarkup.Html(Loc.T("telegram.statusModel"))}: <code>{TelegramMarkup.Html(status.Model)}</code>"
+            };
+
+            if (engine == AgentEngineKind.Cursor && !string.IsNullOrWhiteSpace(status.AgentMode))
+            {
+                lines.Add($"{TelegramMarkup.Html(Loc.T("telegram.statusMode"))}: <code>{TelegramMarkup.Html(status.AgentMode)}</code>");
+            }
+
+            if (status.QueueDepth > 0)
+            {
+                lines.Add($"{TelegramMarkup.Html(Loc.T("telegram.statusQueue"))}: {status.QueueDepth}");
+            }
+
+            if (status.LastActivityUtc.HasValue)
+            {
+                lines.Add($"{TelegramMarkup.Html(Loc.T("telegram.statusLast"))}: {TelegramMarkup.Html(status.LastActivityUtc.Value.ToLocalTime().ToString("HH:mm:ss"))}");
+            }
+
+            // Engine-specific live plan/quota usage
+            if (engine == AgentEngineKind.Google)
+            {
+                var googleUsage = await GoogleAccountUsageService.GetAsync(cancellationToken).ConfigureAwait(false);
+                lines.Add(string.Empty);
+                lines.Add(FormatGoogleUsageHtml(googleUsage));
+            }
+            else if (engine == AgentEngineKind.Cursor)
+            {
+                var cursorUsage = await CursorAccountUsageService.GetAsync(cancellationToken).ConfigureAwait(false);
+                lines.Add(string.Empty);
+                lines.Add(FormatAccountUsageHtml(cursorUsage));
+            }
+
+            // Show turn/session tokens only when actually available
+            var tokenLine = FormatCompactUsageStatusHtml(status);
+            if (!string.IsNullOrWhiteSpace(tokenLine))
+            {
+                lines.Add(tokenLine);
+            }
+
+            // Show Cursor disk info only when Cursor is active
+            if (engine == AgentEngineKind.Cursor)
+            {
+                lines.Add(FormatCursorDiskStatusHtml());
+            }
 
             if (workspace.HasMultiRoot)
             {
-                html += "\n" +
+                lines.Add(
                     $"{TelegramMarkup.Html(Loc.T("telegram.statusWorkspace"))}: " +
-                    TelegramMarkup.Html(Loc.T("telegram.statusWorkspaceFolders", workspace.Extras.Count));
+                    TelegramMarkup.Html(Loc.T("telegram.statusWorkspaceFolders", workspace.Extras.Count)));
             }
 
             if (pending > 0)
             {
-                html += "\n" + TelegramMarkup.Html(Loc.T("telegram.deployReadyHint", pending));
+                lines.Add(TelegramMarkup.Html(Loc.T("telegram.deployReadyHint", pending)));
             }
+
+            var html = string.Join("\n", lines);
 
             var inlineRows = new List<(string Text, string Data)[]>
             {
@@ -1465,6 +1511,10 @@ namespace GitDeployPro.Services.Telegram
                 {
                     (Loc.T("telegram.btnRestartAgent"), CallbackRestartAsk),
                     (Loc.T("telegram.btnModel"), CallbackModelMenu)
+                },
+                new[]
+                {
+                    (Loc.T("telegram.btnEngine"), CallbackEngineMenu)
                 }
             };
             if (status.TurnBusy)
@@ -1609,7 +1659,8 @@ namespace GitDeployPro.Services.Telegram
                         return;
                     }
 
-                    if (AgentFacade.GetActiveEngine() == AgentEngineKind.Claude)
+                    if (AgentFacade.GetActiveEngine() == AgentEngineKind.Claude
+                        || AgentFacade.GetActiveEngine() == AgentEngineKind.Google)
                     {
                         var id = arg.Trim();
                         AgentFacade.SetModelAndRestart(active, id);
@@ -1690,6 +1741,16 @@ namespace GitDeployPro.Services.Telegram
             ("Default", "default")
         };
 
+        private static readonly (string Label, string Id)[] GoogleModelChoices =
+        {
+            ("Helium Medium (Default)", "gemini-helium-medium"),
+            ("Helium High", "gemini-helium-high"),
+            ("Helium Low", "gemini-helium-low"),
+            ("Neon Medium", "gemini-4-neon-medium"),
+            ("Carbon Medium", "gemini-4-carbon-medium"),
+            ("Hydrogen Medium", "gemini-4-hydrogen-medium")
+        };
+
         private async Task SendModelRootMenuAsync(
             string token,
             long chatId,
@@ -1697,6 +1758,22 @@ namespace GitDeployPro.Services.Telegram
             bool forceRefresh,
             CancellationToken cancellationToken)
         {
+            if (AgentFacade.GetActiveEngine() == AgentEngineKind.Google)
+            {
+                var rows = GoogleModelChoices
+                    .Select(m => new[] { (m.Label, CallbackModelPrefix + m.Id) })
+                    .ToArray();
+
+                await SendBotAsync(
+                    token,
+                    chatId,
+                    TelegramMarkup.Html(Loc.T("telegram.modelPickGoogle")),
+                    TelegramMarkup.Inline(rows),
+                    cancellationToken,
+                    active).ConfigureAwait(false);
+                return;
+            }
+
             if (AgentFacade.GetActiveEngine() == AgentEngineKind.Claude)
             {
                 var rows = ClaudeModelChoices
@@ -1779,6 +1856,7 @@ namespace GitDeployPro.Services.Telegram
             var active = ResolveInboundProjectPath(_config.LoadGlobalConfig());
             var engine = AgentFacade.GetActiveEngine();
             var cursorLabel = (engine == AgentEngineKind.Cursor ? "✅ " : "") + "Cursor";
+            var googleLabel = (engine == AgentEngineKind.Google ? "✅ " : "") + "Google AI";
             var claudeLabel = (engine == AgentEngineKind.Claude ? "✅ " : "") + "Claude";
             await SendBotAsync(
                 token,
@@ -1788,6 +1866,10 @@ namespace GitDeployPro.Services.Telegram
                     new[]
                     {
                         (cursorLabel, CallbackEngineCursor),
+                        (googleLabel, CallbackEngineGoogle)
+                    },
+                    new[]
+                    {
                         (claudeLabel, CallbackEngineClaude)
                     }),
                 cancellationToken,
@@ -1912,11 +1994,14 @@ namespace GitDeployPro.Services.Telegram
             }
 
             if (string.Equals(data, CallbackEngineCursor, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(data, CallbackEngineClaude, StringComparison.OrdinalIgnoreCase))
+                || string.Equals(data, CallbackEngineClaude, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(data, CallbackEngineGoogle, StringComparison.OrdinalIgnoreCase))
             {
-                var next = string.Equals(data, CallbackEngineClaude, StringComparison.OrdinalIgnoreCase)
-                    ? AgentEngineKind.Claude
-                    : AgentEngineKind.Cursor;
+                var next = string.Equals(data, CallbackEngineGoogle, StringComparison.OrdinalIgnoreCase)
+                    ? AgentEngineKind.Google
+                    : string.Equals(data, CallbackEngineClaude, StringComparison.OrdinalIgnoreCase)
+                        ? AgentEngineKind.Claude
+                        : AgentEngineKind.Cursor;
                 AgentFacade.SwitchEngine(active, next);
                 var msg = Loc.T("telegram.engineSwitched", AgentFacade.DisplayName(next));
                 await _client.AnswerCallbackQueryAsync(token, update.CallbackQueryId, msg, cancellationToken)
@@ -2773,58 +2858,108 @@ namespace GitDeployPro.Services.Telegram
                 active).ConfigureAwait(false);
         }
 
-        private static string FormatAccountUsageHtml(CursorAccountUsageSnapshot usage)
+        private static string FormatGoogleUsageHtml(GoogleAccountUsageSnapshot usage)
         {
             var sb = new System.Text.StringBuilder();
-            sb.Append(TelegramMarkup.Html(Loc.T("telegram.statusPlanUsage"))).Append('\n');
+            sb.Append("<b>📈 Google AI Quota</b>");
             if (!usage.Ok)
             {
-                sb.Append(TelegramMarkup.Html(Loc.T("telegram.statusPlanUsageFail", usage.Error)));
+                sb.Append('\n').Append(TelegramMarkup.Html(usage.Error));
                 return sb.ToString();
             }
 
-            sb.Append(TelegramMarkup.Html(Loc.T(
-                "telegram.statusPlanUsageLine",
-                usage.CursorModelsPercent,
-                usage.OtherModelsPercent)));
+            foreach (var item in usage.Items)
+            {
+                var shortWindow = item.Window.Contains("Five Hour", StringComparison.OrdinalIgnoreCase)
+                    ? "5h"
+                    : item.Window.Contains("Weekly", StringComparison.OrdinalIgnoreCase)
+                        ? "Weekly"
+                        : item.Window;
+                var shortGroup = item.Group.Contains("Gemini", StringComparison.OrdinalIgnoreCase)
+                    ? "Gemini"
+                    : item.Group.Contains("Claude", StringComparison.OrdinalIgnoreCase)
+                        ? "Claude/GPT"
+                        : item.Group;
+
+                var resetPart = string.Empty;
+                if (item.ResetUtc.HasValue)
+                {
+                    var local = item.ResetUtc.Value.ToLocalTime();
+                    var fmt = local.Date == DateTime.Now.Date ? "HH:mm" : "MM/dd HH:mm";
+                    resetPart = $" <i>(reset {local.ToString(fmt)})</i>";
+                }
+
+                sb.Append('\n')
+                    .Append("• ")
+                    .Append(TelegramMarkup.Html(shortGroup))
+                    .Append(" (")
+                    .Append(TelegramMarkup.Html(shortWindow))
+                    .Append("): <b>")
+                    .Append(TelegramMarkup.Html(item.RemainingText))
+                    .Append("</b>")
+                    .Append(resetPart);
+            }
+
             return sb.ToString();
         }
 
-        private static string FormatUsageStatusHtml(CursorAgentStatusInfo status)
+        private static string FormatAccountUsageHtml(CursorAccountUsageSnapshot usage)
         {
             var sb = new System.Text.StringBuilder();
-            sb.Append(TelegramMarkup.Html(Loc.T("telegram.statusUsage"))).Append('\n');
+            sb.Append("<b>📈 ").Append(TelegramMarkup.Html(Loc.T("telegram.statusPlanUsage"))).Append("</b>");
+            if (usage.Ok)
+            {
+                sb.Append('\n').Append(TelegramMarkup.Html(Loc.T(
+                    "telegram.statusPlanUsageLine",
+                    usage.CursorModelsPercent,
+                    usage.OtherModelsPercent)));
+                return sb.ToString();
+            }
+
+            if (!string.IsNullOrWhiteSpace(usage.AccountEmail) || !string.IsNullOrWhiteSpace(usage.SubscriptionTier))
+            {
+                var tier = string.IsNullOrWhiteSpace(usage.SubscriptionTier) ? "active" : usage.SubscriptionTier;
+                var acct = string.IsNullOrWhiteSpace(usage.AccountEmail) ? tier : $"{usage.AccountEmail} ({tier})";
+                sb.Append('\n').Append("• ").Append(TelegramMarkup.Html(acct));
+                sb.Append("\n<i>Live % unavailable (Cursor encrypts auth token)</i>");
+                return sb.ToString();
+            }
+
+            sb.Append('\n').Append(TelegramMarkup.Html(Loc.T("telegram.statusPlanUsageFail", usage.Error)));
+            return sb.ToString();
+        }
+
+        private static string FormatCompactUsageStatusHtml(CursorAgentStatusInfo status)
+        {
+            var parts = new List<string>();
             if (status.LastUsage is { Available: true } last)
             {
-                sb.Append(TelegramMarkup.Html(Loc.T(
-                    "telegram.statusUsageLast",
-                    last.InputTokens,
-                    last.OutputTokens,
-                    last.CacheReadTokens,
-                    last.CacheWriteTokens,
-                    last.Source)));
-            }
-            else
-            {
-                sb.Append(TelegramMarkup.Html(Loc.T("telegram.statusUsageLastNa")));
+                parts.Add($"Last: {FormatTokenCount(last.InputTokens)} in / {FormatTokenCount(last.OutputTokens)} out");
             }
 
-            sb.Append('\n');
             if (status.SessionUsage is { Available: true } session)
             {
-                sb.Append(TelegramMarkup.Html(Loc.T(
-                    "telegram.statusUsageSession",
-                    session.InputTokens,
-                    session.OutputTokens,
-                    session.CacheReadTokens,
-                    session.CacheWriteTokens)));
-            }
-            else
-            {
-                sb.Append(TelegramMarkup.Html(Loc.T("telegram.statusUsageSessionNa")));
+                parts.Add($"Session: {FormatTokenCount(session.InputTokens)} in / {FormatTokenCount(session.OutputTokens)} out");
             }
 
-            return sb.ToString();
+            return parts.Count == 0
+                ? string.Empty
+                : "🪙 " + TelegramMarkup.Html(string.Join(" · ", parts));
+        }
+
+        private static string FormatTokenCount(long n)
+        {
+            if (n >= 1_000_000)
+            {
+                return (n / 1_000_000.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "M";
+            }
+
+            if (n >= 1_000)
+            {
+                return (n / 1_000.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "K";
+            }
+
+            return n.ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         private static bool IsTerminalCommand(string text)
@@ -2991,7 +3126,8 @@ namespace GitDeployPro.Services.Telegram
             }
 
             var terminalProject = ResolveTerminalProjectPath(update.ChatId);
-            if (!TelegramTerminalCommandStore.PathsMatch(preset.ProjectPath, terminalProject))
+            if (!TelegramTerminalCommandCatalog.IsGlobalPreset(preset)
+                && !TelegramTerminalCommandStore.PathsMatch(preset.ProjectPath, terminalProject))
             {
                 await _client.AnswerCallbackQueryAsync(
                     token,
@@ -3108,10 +3244,10 @@ namespace GitDeployPro.Services.Telegram
             string command,
             CancellationToken cancellationToken)
         {
-            var (output, cwd, stillRunning) = await TelegramSshSessionHub
+            var (output, cwd, stillRunning, exitCode) = await TelegramSshSessionHub
                 .RunAsync(update.ChatId, command, TrustedTerminalTimeoutSeconds, longRunning: true)
                 .ConfigureAwait(false);
-            var bodyHtml = FormatShellBlock(command, output, cwd);
+            var bodyHtml = FormatShellBlock(command, output, cwd, stillRunning, exitCode);
             if (stillRunning)
             {
                 bodyHtml = TelegramMarkup.Html(Loc.T("telegram.termStillRunning")) + "\n" + bodyHtml;
@@ -3208,10 +3344,10 @@ namespace GitDeployPro.Services.Telegram
 
             try
             {
-                var (output, cwd, stillRunning) = await TelegramSshSessionHub
+                var (output, cwd, stillRunning, exitCode) = await TelegramSshSessionHub
                     .RunAsync(update.ChatId, guard.Command)
                     .ConfigureAwait(false);
-                var bodyHtml = FormatShellBlock(guard.Command, output, cwd);
+                var bodyHtml = FormatShellBlock(guard.Command, output, cwd, stillRunning, exitCode);
                 if (stillRunning)
                 {
                     bodyHtml = TelegramMarkup.Html(Loc.T("telegram.termStillRunning")) + "\n" + bodyHtml;
@@ -3372,31 +3508,87 @@ namespace GitDeployPro.Services.Telegram
             return TelegramMarkup.InlineRows(rows);
         }
 
-        private static string FormatShellBlock(string command, string? output, string? cwd)
+        private static string FormatShellBlock(
+            string command,
+            string? output,
+            string? cwd,
+            bool stillRunning = false,
+            int? exitCode = null)
         {
-            var body = "$ " + (command ?? string.Empty).Trim();
-            var text = (output ?? string.Empty).Trim();
-            body += string.IsNullOrWhiteSpace(text)
-                ? "\n"
-                : "\n" + TrimTerminalOutput(text);
+            var cmd = (command ?? string.Empty).Trim();
+            var statusIcon = stillRunning
+                ? "⏳"
+                : exitCode switch
+                {
+                    0 => "✅",
+                    not null => "❌",
+                    _ => "💻"
+                };
+            var exitBadge = !stillRunning && exitCode is int rc && rc != 0
+                ? $" <i>(exit {rc})</i>"
+                : string.Empty;
+
+            var header = $"{statusIcon} <code>{TelegramMarkup.Html(cmd)}</code>{exitBadge}";
             var where = (cwd ?? string.Empty).Trim();
-            if (where.Length > 0)
+            var footer = where.Length > 0
+                ? $"\n📁 <code>{TelegramMarkup.Html(where)}</code>"
+                : string.Empty;
+
+            var text = (output ?? string.Empty).Trim('\r', '\n');
+            if (string.IsNullOrWhiteSpace(text))
             {
-                body += "\n" + where;
+                return header + "\n<i>(no output)</i>" + footer;
             }
 
-            return "<pre>" + TelegramMarkup.Html(body) + "</pre>";
+            // Leave safe room under Telegram's 4096-char HTML limit (accounting for &lt;/&gt;/&amp; expansion).
+            var budget = Math.Max(400, 3900 - header.Length - footer.Length - "<pre></pre>\n".Length);
+            var clipped = TrimTerminalOutputForHtml(text, budget);
+            return header + "\n<pre>" + clipped + "</pre>" + footer;
         }
 
-        private static string TrimTerminalOutput(string output)
+        private static string TrimTerminalOutputForHtml(string output, int maxHtmlChars)
         {
-            const int max = 3500;
-            if (output.Length <= max)
+            var escaped = TelegramMarkup.Html(output);
+            if (escaped.Length <= maxHtmlChars)
             {
-                return output;
+                return escaped;
             }
 
-            return output[..max] + "\n…";
+            // Keep head + tail so both the start and the final result/error are visible.
+            const string sep = "\n… (output trimmed) …\n";
+            var headBudget = Math.Min(450, maxHtmlChars / 4);
+            var tailBudget = Math.Max(200, maxHtmlChars - headBudget - sep.Length);
+
+            var rawHead = TakeFitPrefix(output, headBudget);
+            var rawTail = TakeFitSuffix(output, tailBudget);
+            return TelegramMarkup.Html(rawHead) + sep + TelegramMarkup.Html(rawTail);
+        }
+
+        private static string TakeFitPrefix(string text, int maxHtmlChars)
+        {
+            var len = Math.Min(text.Length, maxHtmlChars);
+            while (len > 0 && TelegramMarkup.Html(text[..len]).Length > maxHtmlChars)
+            {
+                len = Math.Max(0, len - Math.Max(16, (TelegramMarkup.Html(text[..len]).Length - maxHtmlChars) / 2));
+            }
+
+            var nl = len < text.Length ? text.LastIndexOf('\n', Math.Max(0, len - 1)) : -1;
+            return nl > len / 2 ? text[..nl] : text[..len];
+        }
+
+        private static string TakeFitSuffix(string text, int maxHtmlChars)
+        {
+            var len = Math.Min(text.Length, maxHtmlChars);
+            while (len > 0 && TelegramMarkup.Html(text[^len..]).Length > maxHtmlChars)
+            {
+                len = Math.Max(0, len - Math.Max(16, (TelegramMarkup.Html(text[^len..]).Length - maxHtmlChars) / 2));
+            }
+
+            var start = text.Length - len;
+            var nl = start > 0 ? text.IndexOf('\n', start) : -1;
+            return nl >= 0 && nl < text.Length - 1 && (text.Length - nl - 1) > len / 2
+                ? text[(nl + 1)..]
+                : text[start..];
         }
 
         private static bool IsEngineCommand(string text)

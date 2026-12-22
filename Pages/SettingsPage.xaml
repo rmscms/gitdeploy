@@ -1795,6 +1795,7 @@
                             <StackPanel>
                                 <ComboBox x:Name="AgentEngineComboBox" Height="34" Style="{StaticResource App.InputComboBox}">
                                     <ComboBoxItem Content="Cursor" Tag="cursor" IsSelected="True" />
+                                    <ComboBoxItem Content="Google AI (Antigravity)" Tag="google" />
                                     <ComboBoxItem Content="Claude Code" Tag="claude" />
                                 </ComboBox>
 
@@ -1803,7 +1804,7 @@
                                           Foreground="{StaticResource Text.Secondary}"
                                           FontSize="12"
                                           Margin="0,14,0,4" />
-                                <TextBlock Text="Applies to all engines (Cursor and Claude). Unchecked = tool/thinking lines on Telegram. Checked = only a short Still working ping every 30 seconds. In-app chat still shows full progress."
+                                <TextBlock Text="Applies to all engines (Cursor, Google AI, and Claude). Unchecked = tool/thinking lines on Telegram. Checked = only a short Still working ping every 30 seconds. In-app chat still shows full progress."
                                            Margin="24,0,0,4"
                                            FontSize="11"
                                            Foreground="{StaticResource Text.Muted}"
@@ -2253,6 +2254,90 @@
                                             Click="ClaudeHelpButton_Click" />
                                 </WrapPanel>
                                 <TextBlock x:Name="ClaudeStatusText" FontSize="11" Foreground="{StaticResource Text.Muted}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Expander>
+
+                        <Expander Style="{StaticResource Settings.Expander}" IsExpanded="True" Margin="0,12,0,0">
+                            <Expander.Header>
+                                <StackPanel Orientation="Horizontal">
+                                    <Border Width="30" Height="30" CornerRadius="8" Background="{DynamicResource Accent.Soft}" Margin="0,0,10,0" VerticalAlignment="Center">
+                                        <Path behaviors:AppIcon.Kind="cpu" behaviors:AppIcon.Size="16" TextElement.Foreground="{DynamicResource Accent.Primary}" />
+                                    </Border>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Google AI agent (Antigravity)" FontWeight="SemiBold" FontSize="13" />
+                                        <TextBlock Text="Forward real chat messages to Google Antigravity CLI (agy -p, stream-json)."
+                                                   FontSize="10"
+                                                   Foreground="{StaticResource Text.Muted}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Expander.Header>
+                            <StackPanel>
+                                <CheckBox x:Name="GoogleAgentEnabledCheckBox"
+                                          Content="Enable Google AI bridge for project chats"
+                                          Foreground="{StaticResource Text.Secondary}"
+                                          FontSize="12"
+                                          Margin="0,0,0,10" />
+                                <TextBlock Text="Default model: gemini-helium (effort: medium). Run agy once in a terminal to sign in with Google."
+                                           FontSize="11"
+                                           Margin="0,0,0,12"
+                                           TextWrapping="Wrap"
+                                           Foreground="{StaticResource Text.Muted}" />
+                                <TextBlock Text="Google CLI executable (optional)" Margin="0,0,0,6" Style="{StaticResource App.MutedTextStyle}" FontSize="11" />
+                                <TextBox x:Name="GoogleCliPathTextBox" Style="{StaticResource App.InputTextBox}"
+                                         mah:TextBoxHelper.Watermark="Leave empty to auto-detect agy" />
+                                <TextBlock Text="Model" Margin="0,14,0,6" Style="{StaticResource App.MutedTextStyle}" FontSize="11" />
+                                <TextBox x:Name="GoogleAgentModelTextBox" Style="{StaticResource App.InputTextBox}"
+                                         mah:TextBoxHelper.Watermark="gemini-helium (default) | gemini-4-neon | gemini-4-carbon | gemini-4-hydrogen" />
+                                <TextBlock Text="Reasoning effort" Margin="0,14,0,6" Style="{StaticResource App.MutedTextStyle}" FontSize="11" />
+                                <ComboBox x:Name="GoogleAgentEffortComboBox" Height="34" Style="{StaticResource App.InputComboBox}">
+                                    <ComboBoxItem Content="Low" Tag="low" />
+                                    <ComboBoxItem Content="Medium (default)" Tag="medium" IsSelected="True" />
+                                    <ComboBoxItem Content="High" Tag="high" />
+                                    <ComboBoxItem Content="Extra High (xhigh)" Tag="xhigh" />
+                                    <ComboBoxItem Content="Max" Tag="max" />
+                                </ComboBox>
+                                <TextBlock Text="Permission mode" Margin="0,14,0,6" Style="{StaticResource App.MutedTextStyle}" FontSize="11" />
+                                <ComboBox x:Name="GooglePermissionModeComboBox" Height="34" Style="{StaticResource App.InputComboBox}">
+                                    <ComboBoxItem Content="Bypass permissions (full access, unattended)" Tag="bypassPermissions" IsSelected="True" />
+                                    <ComboBoxItem Content="Auto" Tag="auto" />
+                                    <ComboBoxItem Content="Accept edits" Tag="accept-edits" />
+                                    <ComboBoxItem Content="Plan only" Tag="plan" />
+                                </ComboBox>
+                                <TextBlock Text="Max minutes per turn (5-180)" Margin="0,14,0,6" Style="{StaticResource App.MutedTextStyle}" FontSize="11" />
+                                <TextBox x:Name="GoogleTurnTimeoutTextBox" Style="{StaticResource App.InputTextBox}" MaxWidth="120" HorizontalAlignment="Left" />
+                                <WrapPanel Orientation="Horizontal" Margin="0,16,0,10">
+                                    <Button Content="Install / Update CLI"
+                                            Height="32"
+                                            MinWidth="120"
+                                            Margin="0,0,8,8"
+                                            Style="{StaticResource App.Button.Primary}"
+                                            Click="GoogleInstallButton_Click" />
+                                    <Button Content="Detect agy"
+                                            Height="32"
+                                            MinWidth="100"
+                                            Margin="0,0,8,8"
+                                            Style="{StaticResource App.Button.Ghost}"
+                                            Click="GoogleDetectButton_Click" />
+                                    <Button Content="Save Google AI"
+                                            Height="32"
+                                            MinWidth="110"
+                                            Margin="0,0,8,8"
+                                            Style="{StaticResource App.Button.Ghost}"
+                                            Click="GoogleSaveButton_Click" />
+                                    <Button Content="Login"
+                                            Height="32"
+                                            MinWidth="90"
+                                            Margin="0,0,8,8"
+                                            Style="{StaticResource App.Button.Ghost}"
+                                            Click="GoogleLoginButton_Click" />
+                                    <Button Content="Test"
+                                            Height="32"
+                                            MinWidth="90"
+                                            Margin="0,0,8,8"
+                                            Style="{StaticResource App.Button.Ghost}"
+                                            Click="GoogleTestButton_Click" />
+                                </WrapPanel>
+                                <TextBlock x:Name="GoogleStatusText" FontSize="11" Foreground="{StaticResource Text.Muted}" TextWrapping="Wrap" />
                             </StackPanel>
                         </Expander>
                     </StackPanel>

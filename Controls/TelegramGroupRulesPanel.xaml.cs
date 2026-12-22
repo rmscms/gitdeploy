@@ -180,6 +180,13 @@ namespace GitDeployPro.Controls
                         return "Claude";
                     }
 
+                    if (string.Equals(Rule.EngineOverride, "google", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(Rule.EngineOverride, "gemini", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(Rule.EngineOverride, "agy", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return "Google AI";
+                    }
+
                     return "Default";
                 }
             }

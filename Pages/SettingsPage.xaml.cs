@@ -1612,6 +1612,7 @@ namespace GitDeployPro.Pages
                     PersistTelegramFields(cfg);
                     PersistCursorFields(cfg);
                     PersistClaudeFields(cfg);
+                    PersistGoogleFields(cfg);
                 });
 
                 if (DeployDefaultWorkersTextBox != null)
@@ -2378,6 +2379,70 @@ namespace GitDeployPro.Pages
                     ? Loc.T("claude.agentMissing")
                     : Loc.T("cursor.agentFound", detected);
             }
+
+            if (GoogleAgentEnabledCheckBox != null)
+            {
+                GoogleAgentEnabledCheckBox.IsChecked = globalConfig.GoogleAgentEnabled;
+            }
+
+            if (GoogleCliPathTextBox != null)
+            {
+                GoogleCliPathTextBox.Text = globalConfig.GoogleCliPath ?? string.Empty;
+            }
+
+            if (GoogleAgentModelTextBox != null)
+            {
+                GoogleAgentModelTextBox.Text = string.IsNullOrWhiteSpace(globalConfig.GoogleAgentModel)
+                    ? GitDeployPro.Services.Telegram.GoogleCliRunner.DefaultModel
+                    : globalConfig.GoogleAgentModel;
+            }
+
+            if (GoogleAgentEffortComboBox != null)
+            {
+                var effort = string.IsNullOrWhiteSpace(globalConfig.GoogleAgentEffort)
+                    ? GitDeployPro.Services.Telegram.GoogleCliRunner.DefaultEffort
+                    : globalConfig.GoogleAgentEffort.Trim().ToLowerInvariant();
+                foreach (ComboBoxItem item in GoogleAgentEffortComboBox.Items)
+                {
+                    if (string.Equals(item.Tag?.ToString(), effort, StringComparison.OrdinalIgnoreCase))
+                    {
+                        GoogleAgentEffortComboBox.SelectedItem = item;
+                        break;
+                    }
+                }
+            }
+
+            if (GooglePermissionModeComboBox != null)
+            {
+                var gMode = string.IsNullOrWhiteSpace(globalConfig.GooglePermissionMode)
+                    ? "bypassPermissions"
+                    : globalConfig.GooglePermissionMode.Trim();
+                foreach (ComboBoxItem item in GooglePermissionModeComboBox.Items)
+                {
+                    if (string.Equals(item.Tag?.ToString(), gMode, StringComparison.OrdinalIgnoreCase))
+                    {
+                        GooglePermissionModeComboBox.SelectedItem = item;
+                        break;
+                    }
+                }
+            }
+
+            if (GoogleTurnTimeoutTextBox != null)
+            {
+                GoogleTurnTimeoutTextBox.Text = Math.Clamp(
+                    globalConfig.GoogleAgentTurnTimeoutMinutes <= 0 ? 30 : globalConfig.GoogleAgentTurnTimeoutMinutes,
+                    5,
+                    180).ToString();
+            }
+
+            if (GoogleStatusText != null)
+            {
+                var detected = GitDeployPro.Services.Telegram.GoogleAgentBridge.Instance
+                    .ResolveAgyExecutable(globalConfig.GoogleCliPath);
+                GoogleStatusText.Text = string.IsNullOrWhiteSpace(detected)
+                    ? Loc.T("google.agentMissing")
+                    : Loc.T("cursor.agentFound", detected);
+            }
         }
 
         private void PersistTelegramFields(ConfigurationService.GlobalConfig cfg)
@@ -2640,6 +2705,150 @@ namespace GitDeployPro.Pages
             }
 
             PersistSharedAgentFields(cfg);
+        }
+
+        private void PersistGoogleFields(ConfigurationService.GlobalConfig cfg)
+        {
+            cfg.GoogleAgentEnabled = GoogleAgentEnabledCheckBox?.IsChecked == true;
+            cfg.GoogleCliPath = GoogleCliPathTextBox?.Text?.Trim() ?? string.Empty;
+            var model = GoogleAgentModelTextBox?.Text?.Trim() ?? string.Empty;
+            cfg.GoogleAgentModel = string.IsNullOrWhiteSpace(model)
+                ? GitDeployPro.Services.Telegram.GoogleCliRunner.DefaultModel
+                : model;
+            if (GoogleAgentEffortComboBox?.SelectedItem is ComboBoxItem effortItem
+                && effortItem.Tag is string effortTag
+                && !string.IsNullOrWhiteSpace(effortTag))
+            {
+                cfg.GoogleAgentEffort = effortTag.Trim().ToLowerInvariant();
+            }
+
+            if (GooglePermissionModeComboBox?.SelectedItem is ComboBoxItem gModeItem
+                && gModeItem.Tag is string gModeTag
+                && !string.IsNullOrWhiteSpace(gModeTag))
+            {
+                cfg.GooglePermissionMode = gModeTag.Trim();
+            }
+
+            if (int.TryParse(GoogleTurnTimeoutTextBox?.Text?.Trim(), out var gMinutes))
+            {
+                cfg.GoogleAgentTurnTimeoutMinutes = Math.Clamp(gMinutes, 5, 180);
+            }
+
+            PersistSharedAgentFields(cfg);
+        }
+
+        private void SetGoogleStatus(string text, string brushKey)
+        {
+            if (GoogleStatusText == null)
+            {
+                return;
+            }
+
+            GoogleStatusText.Foreground = (System.Windows.Media.Brush)FindResource(brushKey);
+            GoogleStatusText.Text = text;
+        }
+
+        private void GoogleDetectButton_Click(object sender, RoutedEventArgs e)
+        {
+            RefreshProcessPathFromSystem();
+            GitDeployPro.Services.Telegram.GoogleAgentBridge.Instance.InvalidatePathCache();
+            var detected = GitDeployPro.Services.Telegram.GoogleAgentBridge.Instance
+                .ResolveAgyExecutable(GoogleCliPathTextBox?.Text?.Trim());
+            SetGoogleStatus(
+                string.IsNullOrWhiteSpace(detected) ? Loc.T("google.agentMissing") : Loc.T("cursor.agentFound", detected),
+                string.IsNullOrWhiteSpace(detected) ? "Status.Error" : "Status.Success");
+
+            if (!string.IsNullOrWhiteSpace(detected)
+                && GoogleCliPathTextBox != null
+                && string.IsNullOrWhiteSpace(GoogleCliPathTextBox.Text))
+            {
+                GoogleCliPathTextBox.Text = detected;
+            }
+        }
+
+        private void GoogleSaveButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                _configService.UpdateGlobalConfig(PersistGoogleFields);
+                var cfg = _configService.LoadGlobalConfig();
+                GitDeployPro.Services.Telegram.GoogleAgentBridge.Instance.InvalidatePathCache();
+                var exe = GitDeployPro.Services.Telegram.GoogleAgentBridge.Instance.ResolveAgyExecutable(cfg.GoogleCliPath);
+                SetGoogleStatus(
+                    string.IsNullOrWhiteSpace(exe) ? Loc.T("google.settingsSavedMissing") : Loc.T("google.settingsSaved"),
+                    string.IsNullOrWhiteSpace(exe) ? "Status.Error" : "Status.Success");
+                GitDeployPro.Services.Telegram.AgentFacade.InvalidateAfterSettingsSave(cfg.TelegramActiveProjectPath);
+            }
+            catch (Exception ex)
+            {
+                SetGoogleStatus(Loc.T("google.failed", ex.Message), "Status.Error");
+            }
+        }
+
+        private void GoogleLoginButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                RefreshProcessPathFromSystem();
+                GitDeployPro.Services.Telegram.GoogleAgentBridge.Instance.InvalidatePathCache();
+                GitDeployPro.Services.Telegram.GoogleAgentBridge.Instance.OpenLoginTerminal(GoogleCliPathTextBox?.Text?.Trim());
+                SetGoogleStatus(Loc.T("google.loginOpened"), "Text.Muted");
+            }
+            catch (Exception ex)
+            {
+                SetGoogleStatus(Loc.T("google.failed", ex.Message), "Status.Error");
+            }
+        }
+
+        private async void GoogleTestButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                RefreshProcessPathFromSystem();
+                SetGoogleStatus("Testing Google Antigravity CLI…", "Text.Muted");
+                var result = await GitDeployPro.Services.Telegram.GoogleAgentBridge.Instance
+                    .TestConnectionAsync(GoogleCliPathTextBox?.Text?.Trim());
+                SetGoogleStatus(
+                    result.Message,
+                    result.Ok ? "Status.Success" : (result.NeedsLogin ? "Status.Warning" : "Status.Error"));
+            }
+            catch (Exception ex)
+            {
+                SetGoogleStatus(Loc.T("google.testFail", ex.Message), "Status.Error");
+            }
+        }
+
+        private void GoogleInstallButton_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var exe = GitDeployPro.Services.Telegram.GoogleAgentBridge.Instance
+                    .ResolveAgyExecutable(GoogleCliPathTextBox?.Text?.Trim());
+                var script = !string.IsNullOrWhiteSpace(exe)
+                    ? $"& '{exe.Replace("'", "''")}' update"
+                    : "irm https://antigravity.google/cli/install.ps1 | iex";
+                var inner = string.Join("; ", new[]
+                {
+                    "Write-Host '=== GitDeploy: Google Antigravity CLI ===' -ForegroundColor Cyan",
+                    script,
+                    "Write-Host ''",
+                    "Write-Host 'Run agy once to sign in with Google, then click Detect in GitDeploy.' -ForegroundColor Yellow",
+                    "pause"
+                });
+
+                Process.Start(new ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = "-NoExit -NoProfile -ExecutionPolicy Bypass -Command \"" + inner.Replace("\"", "\\\"") + "\"",
+                    UseShellExecute = true,
+                    WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
+                });
+                SetGoogleStatus(Loc.T("google.installTerminalOpened"), "Text.Muted");
+            }
+            catch (Exception ex)
+            {
+                SetGoogleStatus(Loc.T("google.installFailed", ex.Message), "Status.Error");
+            }
         }
 
         private void SetClaudeStatus(string text, string brushKey)

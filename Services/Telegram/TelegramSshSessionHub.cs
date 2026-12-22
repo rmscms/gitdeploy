@@ -22,8 +22,11 @@ namespace GitDeployPro.Services.Telegram
         private static readonly ConcurrentDictionary<long, string> TerminalProjectPaths = new();
         private static readonly Regex Csi = new(@"\x1B\[[0-?]*[ -/]*[@-~]", RegexOptions.Compiled);
         private static readonly Regex Osc = new(@"\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)?", RegexOptions.Compiled);
-        private static readonly Regex ShellMark = new(@"\](?:3008|0);[^\\\r\n]*\\?", RegexOptions.Compiled);
-        private static readonly Regex PromptLine = new(@"^\S+@\S+.*[#\$]\s*$", RegexOptions.Compiled);
+        private static readonly Regex EscCharset = new(@"\x1B[\(\)\*\+\-\.\/][0-9A-Za-z]|\x1B[=>MNOPVWXZ\\^_c78]", RegexOptions.Compiled);
+        private static readonly Regex ShellMark = new(@"\](?:3008|0|7|133);[^\r\n]*", RegexOptions.Compiled);
+        private static readonly Regex PromptLine = new(@"^(?:\([^\)]+\)\s*)?\S+@\S+[^#\$]*[#\$]\s*$", RegexOptions.Compiled);
+        private static readonly Regex PromptPrefix = new(@"^(?:\([^\)]+\)\s*)?[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:[^#\$]*[#\$]\s+", RegexOptions.Compiled);
+        private static readonly Regex DoneMarkerLine = new(@"__GDP_DONE__:(-?\d+):(/[^\r\n]*)", RegexOptions.Compiled);
 
         public static bool IsOpen(long chatId) => Sessions.ContainsKey(chatId);
 
@@ -85,7 +88,7 @@ namespace GitDeployPro.Services.Telegram
             await Task.CompletedTask.ConfigureAwait(false);
         }
 
-        public static async Task<(string Output, string Cwd, bool StillRunning)> RunAsync(
+        public static async Task<(string Output, string Cwd, bool StillRunning, int? ExitCode)> RunAsync(
             long chatId,
             string command,
             int timeoutSeconds = 12,
@@ -99,70 +102,140 @@ namespace GitDeployPro.Services.Telegram
             return await session.RunAsync(command, timeoutSeconds, longRunning).ConfigureAwait(false);
         }
 
-        public static (string Output, string Cwd) CleanOutput(string? raw, string? command = null)
+        public static (string Output, string Cwd, int? ExitCode) CleanOutput(string? raw, string? command = null)
         {
             var text = Osc.Replace(raw ?? string.Empty, string.Empty);
             text = Csi.Replace(text, string.Empty);
+            text = EscCharset.Replace(text, string.Empty);
             text = ShellMark.Replace(text, string.Empty);
-            text = text.Replace("\r\n", "\n").Replace('\r', '\n');
-            text = text.Replace("\0", string.Empty);
+            text = text.Replace("\0", string.Empty).Replace("\a", string.Empty);
+            text = text.Replace("\r\n", "\n");
 
             var cwd = string.Empty;
-            var markerAt = text.LastIndexOf(DoneMarker, StringComparison.Ordinal);
-            if (markerAt >= 0)
+            int? exitCode = null;
+
+            var markerMatches = DoneMarkerLine.Matches(text);
+            if (markerMatches.Count > 0)
             {
-                var after = text[(markerAt + DoneMarker.Length)..].Trim();
-                var lineEnd = after.IndexOf('\n');
-                if (lineEnd >= 0)
+                var lastMatch = markerMatches[^1];
+                if (int.TryParse(lastMatch.Groups[1].Value, out var parsedExit))
                 {
-                    after = after[..lineEnd];
+                    exitCode = parsedExit;
                 }
 
-                after = after.Trim().Trim('\'', '"');
-                if (after.StartsWith('/'))
+                var rawCwd = lastMatch.Groups[2].Value.Trim().Trim('\'', '"');
+                var space = rawCwd.IndexOf(' ');
+                cwd = space > 0 ? rawCwd[..space] : rawCwd;
+                text = text[..lastMatch.Index];
+            }
+            else
+            {
+                var markerAt = text.LastIndexOf(DoneMarker, StringComparison.Ordinal);
+                if (markerAt >= 0)
                 {
-                    var space = after.IndexOf(' ');
-                    cwd = space > 0 ? after[..space] : after;
-                }
+                    var after = text[(markerAt + DoneMarker.Length)..].Trim();
+                    var lineEnd = after.IndexOf('\n');
+                    if (lineEnd >= 0)
+                    {
+                        after = after[..lineEnd];
+                    }
 
-                text = text[..markerAt];
+                    after = after.Trim().Trim('\'', '"');
+                    if (after.StartsWith('/'))
+                    {
+                        var space = after.IndexOf(' ');
+                        cwd = space > 0 ? after[..space] : after;
+                    }
+
+                    text = text[..markerAt];
+                }
             }
 
             var cmd = (command ?? string.Empty).Trim();
             var skippedEcho = false;
-            var lines = new StringBuilder();
+            var resultLines = new System.Collections.Generic.List<string>();
+            var consecutiveBlank = 0;
+
             foreach (var rawLine in text.Split('\n'))
             {
-                var line = rawLine.Trim();
-                if (line.Length == 0)
+                // Collapse carriage-return progress overwrites (e.g. "10%\r50%\rDone") to the final visible text.
+                var line = ApplyCarriageReturnsAndBackspaces(rawLine).TrimEnd();
+                var trimmed = line.Trim();
+
+                if (trimmed.Length == 0)
+                {
+                    if (resultLines.Count > 0 && consecutiveBlank == 0)
+                    {
+                        resultLines.Add(string.Empty);
+                        consecutiveBlank++;
+                    }
+
+                    continue;
+                }
+
+                if (trimmed.Contains(DoneMarker, StringComparison.Ordinal)
+                    || trimmed.Contains("__gdp_rc=", StringComparison.Ordinal)
+                    || trimmed.StartsWith("]3008;", StringComparison.Ordinal)
+                    || trimmed.StartsWith("]0;", StringComparison.Ordinal)
+                    || PromptLine.IsMatch(trimmed))
                 {
                     continue;
                 }
 
-                if (line.Contains(DoneMarker, StringComparison.Ordinal)
-                    || line.Contains("echo " + DoneMarker, StringComparison.Ordinal)
-                    || line.StartsWith("]3008;", StringComparison.Ordinal)
-                    || line.StartsWith("]0;", StringComparison.Ordinal)
-                    || PromptLine.IsMatch(line))
-                {
-                    continue;
-                }
-
-                if (!skippedEcho && cmd.Length > 0 && string.Equals(line, cmd, StringComparison.Ordinal))
+                // Strip echoed prompt+command (e.g. "root@srv:/var/www# php artisan migrate")
+                var withoutPrompt = PromptPrefix.Replace(trimmed, string.Empty).Trim();
+                if (!skippedEcho && cmd.Length > 0
+                    && (string.Equals(trimmed, cmd, StringComparison.Ordinal)
+                        || string.Equals(withoutPrompt, cmd, StringComparison.Ordinal)))
                 {
                     skippedEcho = true;
                     continue;
                 }
 
-                if (lines.Length > 0)
+                if (withoutPrompt.Contains(DoneMarker, StringComparison.Ordinal)
+                    || withoutPrompt.Contains("__gdp_rc=", StringComparison.Ordinal))
                 {
-                    lines.Append('\n');
+                    continue;
                 }
 
-                lines.Append(line);
+                consecutiveBlank = 0;
+                resultLines.Add(line);
             }
 
-            return (lines.ToString().Trim(), cwd);
+            while (resultLines.Count > 0 && string.IsNullOrWhiteSpace(resultLines[^1]))
+            {
+                resultLines.RemoveAt(resultLines.Count - 1);
+            }
+
+            return (string.Join('\n', resultLines), cwd, exitCode);
+        }
+
+        private static string ApplyCarriageReturnsAndBackspaces(string rawLine)
+        {
+            var lastCr = rawLine.LastIndexOf('\r');
+            var segment = lastCr >= 0 ? rawLine[(lastCr + 1)..] : rawLine;
+            if (segment.IndexOf('\b') < 0)
+            {
+                return segment;
+            }
+
+            var sb = new StringBuilder(segment.Length);
+            foreach (var ch in segment)
+            {
+                if (ch == '\b')
+                {
+                    if (sb.Length > 0)
+                    {
+                        sb.Length--;
+                    }
+                }
+                else
+                {
+                    sb.Append(ch);
+                }
+            }
+
+            return sb.ToString();
         }
 
         private sealed class Session : IDisposable
@@ -224,7 +297,7 @@ namespace GitDeployPro.Services.Telegram
                 }
             }
 
-            public async Task<(string Output, string Cwd, bool StillRunning)> RunAsync(
+            public async Task<(string Output, string Cwd, bool StillRunning, int? ExitCode)> RunAsync(
                 string command,
                 int timeoutSeconds = 12,
                 bool longRunning = false)
@@ -240,10 +313,10 @@ namespace GitDeployPro.Services.Telegram
                     }
 
                     var timeout = Math.Clamp(timeoutSeconds, 5, 300);
-                    var idleCutoffMs = longRunning ? 15000 : 800;
+                    var idleCutoffMs = longRunning ? 15000 : 1200;
 
                     shell.Write(command + "\n");
-                    shell.Write("printf '%s\\n' \"" + DoneMarker + "${PWD}\"\n");
+                    shell.Write($"__gdp_rc=$?; printf '\\n%s:%s:%s\\n' \"{DoneMarker}\" \"$__gdp_rc\" \"${{PWD}}\"\n");
                     shell.Flush();
 
                     var buffer = new StringBuilder();
@@ -256,8 +329,8 @@ namespace GitDeployPro.Services.Telegram
                         {
                             buffer.Append(shell.Read());
                             lastData.Restart();
-                            // The typed echo contains "__GDP_DONE__${PWD}"; only the expanded form (…__GDP_DONE__/path) is the real end.
-                            if (buffer.ToString().Contains(DoneMarker + "/", StringComparison.Ordinal))
+                            // Only the expanded marker (__GDP_DONE__:<rc>:/path) signals completion.
+                            if (DoneMarkerLine.IsMatch(buffer.ToString()))
                             {
                                 sawMarker = true;
                                 break;
@@ -273,8 +346,8 @@ namespace GitDeployPro.Services.Telegram
                         }
                     }
 
-                    var (cleaned, cwd) = CleanOutput(buffer.ToString(), command);
-                    return (cleaned, cwd, !sawMarker);
+                    var (cleaned, cwd, exitCode) = CleanOutput(buffer.ToString(), command);
+                    return (cleaned, cwd, !sawMarker, exitCode);
                 }
                 finally
                 {

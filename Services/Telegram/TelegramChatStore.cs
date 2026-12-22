@@ -276,6 +276,23 @@ namespace GitDeployPro.Services.Telegram
             SetClaudeSessionId(projectPath, string.Empty);
         }
 
+        public string GetGoogleSessionId(string projectPath)
+        {
+            return LoadThread(projectPath).GoogleSessionId ?? string.Empty;
+        }
+
+        public void SetGoogleSessionId(string projectPath, string? sessionId)
+        {
+            var thread = LoadThread(projectPath);
+            thread.GoogleSessionId = (sessionId ?? string.Empty).Trim();
+            SaveThread(thread);
+        }
+
+        public void ClearGoogleSession(string projectPath)
+        {
+            SetGoogleSessionId(projectPath, string.Empty);
+        }
+
         public string GetCursorAgentMode(string projectPath)
         {
             var mode = (LoadThread(projectPath).CursorAgentMode ?? string.Empty).Trim().ToLowerInvariant();

@@ -77,7 +77,8 @@ namespace GitDeployPro.Services.Telegram
                     new[]
                     {
                         Loc.T("telegram.kbPlans"),
-                        Loc.T("telegram.kbCursorCache")
+                        Loc.T("telegram.kbCursorCache"),
+                        Loc.T("telegram.kbEngine")
                     });
                 return includeTerminalExit ? WithTerminalExit(keyboard) : keyboard;
             }
@@ -100,6 +101,10 @@ namespace GitDeployPro.Services.Telegram
                     modeButton,
                     Loc.T("telegram.kbPlans"),
                     Loc.T("telegram.kbCursorCache")
+                },
+                new[]
+                {
+                    Loc.T("telegram.kbEngine")
                 });
             return includeTerminalExit ? WithTerminalExit(plain) : plain;
         }

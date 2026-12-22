@@ -1,13 +1,19 @@
 {
-  "version": "2.8.74",
-  "fileName": "GitDeployPro-2.8.74.exe",
-  "downloadUrl": "versions/GitDeployPro-2.8.74.exe",
-  "sha256": "5DA60CC5E8626A6F616E777BAF333C51092F1C19276D99C4FA5A511EE746CA4C",
-  "releaseNotes": "Feature: TP-Link LTE (MR-series) modem driver — supports GDPR-encrypted /cgi_gdpr (AES-128-CBC + RSA-512), live data usage & speeds, cellular link status, Inbox/Sent SMS read/send/delete, modem reboot, and automatic default admin URL switching in Settings\nFix: Modem driver dropdown now renders friendly driver names with themed ComboBox styling instead of raw class names",
+  "version": "2.9.18",
+  "fileName": "GitDeployPro-2.9.18.exe",
+  "downloadUrl": "versions/GitDeployPro-2.9.18.exe",
+  "sha256": "691A47D3A2F53D0A612A28E7ABF1D1EB6B63A011CD5AF66B91D4E4900C991358",
+  "releaseNotes": "Feature: Google AI (Antigravity CLI `agy`) Telegram agent backend with stream-json I/O, session resume, Settings UI, group rules support, and default model gemini-helium-medium\nFeature: Live Google AI quota (5h & weekly remaining with local reset time) and cleaner engine-aware Telegram /status output\nFeature: Built-in global `php artisan migrate --force` SSH terminal preset available across all SSH sessions\nFeature: Enabled Engine switcher button on Telegram reply keyboard and /status menu to switch between Cursor, Google AI, and Claude\nFix: Improved Telegram SSH output cleaning (ANSI/CR/prompt/echo stripping, indentation preservation, real exit code capture, and safe HTML head+tail trimming)\nFix: Google AI Login button now uses `agy acp --login` directly and checks existing sign-in state without interactive onboarding prompts\nFix: Aligned Google AI model slugs (`gemini-4-neon-medium`, `gemini-4-carbon-medium`, `gemini-4-hydrogen-medium`) with live `agy models` output\nFix: Added `exitCode` to AgentApiCore terminal_run response and normalized `gemini`/`agy` group rule overrides to `google`",
   "changelog": [
-    "Feature: TP-Link LTE (MR-series) modem driver — supports GDPR-encrypted /cgi_gdpr (AES-128-CBC + RSA-512), live data usage & speeds, cellular link status, Inbox/Sent SMS read/send/delete, modem reboot, and automatic default admin URL switching in Settings",
-    "Fix: Modem driver dropdown now renders friendly driver names with themed ComboBox styling instead of raw class names"
+    "Feature: Google AI (Antigravity CLI `agy`) Telegram agent backend with stream-json I/O, session resume, Settings UI, group rules support, and default model gemini-helium-medium",
+    "Feature: Live Google AI quota (5h & weekly remaining with local reset time) and cleaner engine-aware Telegram /status output",
+    "Feature: Built-in global `php artisan migrate --force` SSH terminal preset available across all SSH sessions",
+    "Feature: Enabled Engine switcher button on Telegram reply keyboard and /status menu to switch between Cursor, Google AI, and Claude",
+    "Fix: Improved Telegram SSH output cleaning (ANSI/CR/prompt/echo stripping, indentation preservation, real exit code capture, and safe HTML head+tail trimming)",
+    "Fix: Google AI Login button now uses `agy acp --login` directly and checks existing sign-in state without interactive onboarding prompts",
+    "Fix: Aligned Google AI model slugs (`gemini-4-neon-medium`, `gemini-4-carbon-medium`, `gemini-4-hydrogen-medium`) with live `agy models` output",
+    "Fix: Added `exitCode` to AgentApiCore terminal_run response and normalized `gemini`/`agy` group rule overrides to `google`"
   ],
   "mandatory": false,
-  "publishedUtc": "2026-12-19T08:59:01Z"
+  "publishedUtc": "2026-12-22T09:24:00Z"
 }

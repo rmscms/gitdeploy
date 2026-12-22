@@ -7,7 +7,8 @@ namespace GitDeployPro.Services.Telegram
     public enum AgentEngineKind
     {
         Cursor,
-        Claude
+        Claude,
+        Google
     }
 
     /// <summary>
@@ -20,7 +21,8 @@ namespace GitDeployPro.Services.Telegram
             new Dictionary<AgentEngineKind, IAgentDriver>
             {
                 [AgentEngineKind.Cursor] = CursorAgentBridge.Instance,
-                [AgentEngineKind.Claude] = ClaudeAgentBridge.Instance
+                [AgentEngineKind.Claude] = ClaudeAgentBridge.Instance,
+                [AgentEngineKind.Google] = GoogleAgentBridge.Instance
             };
 
         private static IAgentDriver Active => Drivers[GetActiveEngine()];
@@ -40,16 +42,29 @@ namespace GitDeployPro.Services.Telegram
 
         public static AgentEngineKind ParseEngine(string? raw)
         {
-            if (string.Equals(raw?.Trim(), "claude", StringComparison.OrdinalIgnoreCase))
+            var value = (raw ?? string.Empty).Trim();
+            if (string.Equals(value, "claude", StringComparison.OrdinalIgnoreCase))
             {
                 return AgentEngineKind.Claude;
+            }
+
+            if (string.Equals(value, "google", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(value, "gemini", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(value, "agy", StringComparison.OrdinalIgnoreCase))
+            {
+                return AgentEngineKind.Google;
             }
 
             return AgentEngineKind.Cursor;
         }
 
         public static string ToConfigValue(AgentEngineKind engine)
-            => engine == AgentEngineKind.Claude ? "claude" : "cursor";
+            => engine switch
+            {
+                AgentEngineKind.Claude => "claude",
+                AgentEngineKind.Google => "google",
+                _ => "cursor"
+            };
 
         public static string DisplayName(AgentEngineKind engine)
             => Drivers[engine].DisplayName;

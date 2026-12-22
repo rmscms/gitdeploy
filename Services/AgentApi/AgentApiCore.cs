@@ -622,14 +622,21 @@ namespace GitDeployPro.Services.AgentApi
             }
 
             var timeout = Math.Clamp(args["timeoutSeconds"]?.Value<int>() ?? 12, 1, 120);
-            var (output, cwd, stillRunning) = await TelegramSshSessionHub.RunAsync(chat, guard.Command, timeout).ConfigureAwait(false);
+            var (output, cwd, stillRunning, exitCode) = await TelegramSshSessionHub.RunAsync(chat, guard.Command, timeout).ConfigureAwait(false);
             AgentApiGuard.Audit(key, "terminal_run", "", guard.Command);
             if (output.Length > 20000)
             {
                 output = output[..20000] + "\n…[truncated]";
             }
 
-            return new JObject { ["command"] = guard.Command, ["output"] = output, ["cwd"] = cwd, ["stillRunning"] = stillRunning };
+            return new JObject
+            {
+                ["command"] = guard.Command,
+                ["output"] = output,
+                ["cwd"] = cwd,
+                ["stillRunning"] = stillRunning,
+                ["exitCode"] = exitCode
+            };
         }
 
         // ---- ui thread ---------------------------------------------------------------------

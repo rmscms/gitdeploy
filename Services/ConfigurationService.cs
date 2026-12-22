@@ -199,7 +199,7 @@ namespace GitDeployPro.Services
             /// <summary>Legacy JSON key — migrated into <see cref="TelegramQuietProgress"/>.</summary>
             public bool CursorTelegramQuietProgress { get; set; }
 
-            /// <summary>Active AI agent engine for Telegram turns: cursor | claude.</summary>
+            /// <summary>Active AI agent engine for Telegram turns: cursor | claude | google.</summary>
             public string AgentEngine { get; set; } = "cursor";
 
             /// <summary>When true, Claude Code CLI bridge can run project chats (when AgentEngine=claude).</summary>
@@ -221,6 +221,36 @@ namespace GitDeployPro.Services
             public TimeSpan GetClaudeAgentTurnTimeout()
             {
                 var minutes = ClaudeAgentTurnTimeoutMinutes;
+                if (minutes <= 0)
+                {
+                    minutes = 30;
+                }
+
+                return TimeSpan.FromMinutes(Math.Clamp(minutes, 5, 180));
+            }
+
+            /// <summary>When true, Google Antigravity CLI (agy) bridge can run project chats (when AgentEngine=google).</summary>
+            public bool GoogleAgentEnabled { get; set; } = true;
+
+            /// <summary>Optional full path to the agy executable.</summary>
+            public string GoogleCliPath { get; set; } = "";
+
+            /// <summary>Default model id passed to Google Antigravity CLI (--model). Default: gemini-helium.</summary>
+            public string GoogleAgentModel { get; set; } = "gemini-helium";
+
+            /// <summary>Default reasoning effort passed to agy (--effort): low | medium | high | xhigh | max. Default: medium.</summary>
+            public string GoogleAgentEffort { get; set; } = "medium";
+
+            /// <summary>Google Antigravity CLI execution mode: bypassPermissions | accept-edits | auto | plan.</summary>
+            public string GooglePermissionMode { get; set; } = "bypassPermissions";
+
+            /// <summary>Max minutes for one Google AI turn. Default 30; clamped to 5–180 when applied.</summary>
+            public int GoogleAgentTurnTimeoutMinutes { get; set; } = 30;
+
+            /// <summary>Clamped Google AI turn timeout (5–180 minutes, default 30).</summary>
+            public TimeSpan GetGoogleAgentTurnTimeout()
+            {
+                var minutes = GoogleAgentTurnTimeoutMinutes;
                 if (minutes <= 0)
                 {
                     minutes = 30;

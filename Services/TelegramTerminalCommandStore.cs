@@ -79,25 +79,42 @@ namespace GitDeployPro.Services
                 return null;
             }
 
+            var trimmed = id.Trim();
+            if (string.Equals(trimmed, TelegramTerminalCommandCatalog.BuiltInMigrateId, StringComparison.OrdinalIgnoreCase))
+            {
+                return TelegramTerminalCommandCatalog.CreateBuiltInMigrate();
+            }
+
             return LoadAll().FirstOrDefault(c =>
-                string.Equals(c.Id, id.Trim(), StringComparison.OrdinalIgnoreCase));
+                string.Equals(c.Id, trimmed, StringComparison.OrdinalIgnoreCase));
         }
 
         public static List<TelegramTerminalCommand> ResolveForProject(string? projectPath)
         {
             var current = NormalizePath(projectPath);
-            if (string.IsNullOrEmpty(current))
+            var list = string.IsNullOrEmpty(current)
+                ? new List<TelegramTerminalCommand>()
+                : LoadAll()
+                    .Where(c => !string.IsNullOrWhiteSpace(c.Command)
+                                && string.Equals(NormalizePath(c.ProjectPath), current, StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(c => c.Description, StringComparer.OrdinalIgnoreCase)
+                    .ThenBy(c => c.Command, StringComparer.OrdinalIgnoreCase)
+                    .Take(MaxCommandsPerProject)
+                    .ToList();
+
+            var hasMigrate = list.Any(c =>
+                (c.Command ?? string.Empty).Contains("php artisan migrate", StringComparison.OrdinalIgnoreCase));
+            if (!hasMigrate)
             {
-                return new List<TelegramTerminalCommand>();
+                if (list.Count >= MaxCommandsPerProject)
+                {
+                    list.RemoveAt(list.Count - 1);
+                }
+
+                list.Insert(0, TelegramTerminalCommandCatalog.CreateBuiltInMigrate());
             }
 
-            return LoadAll()
-                .Where(c => !string.IsNullOrWhiteSpace(c.Command)
-                            && string.Equals(NormalizePath(c.ProjectPath), current, StringComparison.OrdinalIgnoreCase))
-                .OrderBy(c => c.Description, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(c => c.Command, StringComparer.OrdinalIgnoreCase)
-                .Take(MaxCommandsPerProject)
-                .ToList();
+            return list;
         }
 
         public static List<TelegramTerminalCommand> ListForSettings(string? currentProjectPath)
